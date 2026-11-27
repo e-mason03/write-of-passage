@@ -1,2 +1,167 @@
-# write-of-passage
-A local text editor designed to replace Google Docs. Write and store text documents, manage writing goals, and publish work to popular blog platforms.
+# Write of Passage
+
+A local-first desktop writing app, built to replace Google Docs for personal writing. Write and store documents, track writing goals, and publish your work to blog platforms.
+
+- **Your files stay yours.** Every document is a plain Markdown file in a folder you choose, readable in any editor.
+- **Minimal by design.** A few fonts and sizes, headings, bold and italic, quotes, footnotes, links and lists. Nothing else.
+- **Goals.** Words, pages or publications per week, month or year, across all projects or one.
+- **Publishing.** Preview, then publish to WordPress, Ghost, Micropub, your own API endpoint, Substack (copy and paste) or Instagram (as image cards).
+- **Never lose words.** Crash-safe autosave, version history and scheduled backups to a drive you choose.
+- **Works offline.** The network is only used when you publish, or to check for updates if you turn that on.
+
+> **Status: in planning.** There's no release yet, and the code described below is being built phase by phase. See the [project plan](docs/PLAN.md) and the [phase specs](docs/specs/). Version 1.0 will support **Linux only** (Ubuntu LTS and Fedora, on GNOME and KDE). macOS and Windows are planned for v2.
+
+---
+
+## Quickstart (for users)
+
+> These steps apply once the first release is published on the [Releases page](../../releases).
+
+1. **Download** one file from the latest release:
+
+   | Your system | File |
+   |---|---|
+   | Ubuntu | `write-of-passage_<version>_amd64.deb` |
+   | Fedora | `write-of-passage-<version>.x86_64.rpm` |
+   | Any other Linux | `write-of-passage_<version>_amd64.AppImage` |
+
+2. **Install it:**
+
+   ```sh
+   # Ubuntu
+   sudo apt install ./write-of-passage_*_amd64.deb
+
+   # Fedora
+   sudo dnf install ./write-of-passage-*.x86_64.rpm
+
+   # AppImage (no install needed)
+   chmod +x write-of-passage_*_amd64.AppImage
+   ./write-of-passage_*_amd64.AppImage
+   ```
+
+3. **Launch** "Write of Passage" from your app menu.
+4. **Follow the setup screens:** choose where your library lives (by default `~/WriteOfPassage`), pick a theme, and **choose a backup location**, ideally an external drive or a synced folder.
+5. **Start writing.** To bring in your Google Docs, use **File → Import…** with a `.docx` download or a Google Takeout archive.
+
+Optional: check your download against the `SHA256SUMS` file in the release with `sha256sum -c SHA256SUMS --ignore-missing`.
+
+The app never deletes your library, settings or backups when you uninstall it.
+
+---
+
+## Building from source
+
+### Requirements
+
+- **Linux:** Ubuntu 26.04 LTS or the current Fedora release. Other distributions will probably work but aren't tested.
+- **Rust:** the stable toolchain, installed with [rustup](https://rustup.rs).
+- **Node.js:** the current LTS release, with **pnpm** (enable it with `corepack enable`).
+- **System libraries for Tauri 2:**
+
+  ```sh
+  # Ubuntu
+  sudo apt update
+  sudo apt install build-essential curl wget file libssl-dev libxdo-dev \
+    libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+
+  # Fedora
+  sudo dnf install webkit2gtk4.1-devel openssl-devel curl wget file \
+    libappindicator-gtk3-devel librsvg2-devel libxdo-devel
+  sudo dnf group install c-development
+  ```
+
+  If these package names have changed, the [Tauri prerequisites page](https://v2.tauri.app/start/prerequisites/) has the current list.
+
+### Build
+
+```sh
+git clone https://github.com/e-mason03/write-of-passage.git
+cd write-of-passage
+pnpm install
+pnpm tauri build
+```
+
+The packages are written to `src-tauri/target/release/bundle/` (`appimage/`, `deb/` and `rpm/`). Local builds aren't signed; official releases are signed in CI.
+
+---
+
+## Development
+
+### Run the app
+
+```sh
+pnpm install
+pnpm tauri dev        # starts Vite and the Tauri app, with hot reload for the UI
+```
+
+### Keep your real writing out of development
+
+By default, the app uses your real settings in `~/.config/write-of-passage/`. To use a separate, throwaway profile while developing, point the standard XDG folders at `.dev/` in the repository. That folder is in `.gitignore`.
+
+```sh
+XDG_CONFIG_HOME="$PWD/.dev/config" \
+XDG_DATA_HOME="$PWD/.dev/data" \
+XDG_STATE_HOME="$PWD/.dev/state" \
+pnpm tauri dev
+```
+
+On first run, create the test library inside `.dev/` too (for example `.dev/library`).
+
+> **⚠ Don't commit your writing.** This repository is public. A library folder created anywhere else inside the repository **will be picked up by git**, along with its `.wop/` folder, which holds copies of your text in the search index and version history. `.gitignore` only covers `.dev/`, `WriteOfPassage/`, `library/`, `test-library*/` and backup folders at the top level. Keep real writing outside the repository (the default `~/WriteOfPassage` is fine), and check `git status` before every commit for `.md` files or `.wop/` folders you didn't mean to add.
+
+**Credentials:** publishing credentials are stored in your **system keyring** (GNOME Keyring or KWallet), even in a development profile. Use test accounts and test sites only, never your real ones.
+
+### Common tasks
+
+| Command | What it does |
+|---|---|
+| `pnpm lint` | ESLint, Prettier check, `cargo fmt --check` and `cargo clippy` |
+| `pnpm format` | Format all TypeScript and Rust code |
+| `pnpm test` | Frontend unit tests (Vitest) and backend tests (`cargo test`) |
+| `pnpm test:e2e` | End-to-end tests with WebdriverIO and `tauri-driver` (see below) |
+| `pnpm tauri build` | Build release packages |
+
+### End-to-end tests
+
+```sh
+cargo install tauri-driver --locked
+sudo apt install webkit2gtk-driver           # Ubuntu
+# Fedora: install the package that provides WebKitWebDriver
+#   dnf provides '*/WebKitWebDriver'
+pnpm test:e2e
+```
+
+To run them without a visible window, use `xvfb-run pnpm test:e2e`.
+
+### Integration tests with real services
+
+The publishing tests run against local Docker containers (WordPress, Ghost and MinIO). Optional tests against real accounts read their credentials from `.env.local`. To set them up, copy `.env.example` to `.env.local` and fill it in. These files are added with the Phase 5 tests. **`.env*` files are ignored by git; never commit credentials.** CI uses repository secrets.
+
+### Project layout
+
+```
+src/            React + TypeScript UI (editor, panels, export)
+src-tauri/      Rust backend (storage, backups, stats, publishing)
+tests/          end-to-end tests and shared fixtures
+docs/           plan and per-phase specs
+```
+
+The [plan](docs/PLAN.md) explains the architecture, and each [phase spec](docs/specs/) has detailed designs, test plans and acceptance criteria.
+
+---
+
+## Contributing
+
+Issues and pull requests are welcome. Before opening a pull request:
+
+1. Run `pnpm lint` and `pnpm test`.
+2. Check that your change follows the relevant phase spec, or update the spec in the same pull request.
+3. Make sure no credentials, personal writing or log files are included. `.gitignore` covers the usual ones, but check `git status` before committing.
+
+## Security
+
+Please **don't open a public issue** for security problems. Report them privately through GitHub's [security advisories](../../security/advisories/new) for this repository.
+
+## License
+
+[MIT](LICENSE)

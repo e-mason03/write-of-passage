@@ -1,0 +1,126 @@
+# Write of Passage: files that must never be committed.
+# This repository is public. If something here holds a credential, it must
+# stay out of git even if it looks harmless.
+
+# ── Secrets and credentials ─────────────────────────────────────────────
+# Environment files used by integration tests (Ghost/WordPress keys,
+# Instagram tokens, S3 keys). Commit a `.env.example` with placeholder values.
+.env
+.env.*
+!.env.example
+*.env.local
+
+# Tauri updater signing keys and other private keys (docs/specs/phase-7 §5).
+# The public key belongs in tauri.conf.json; the private key lives only in CI secrets.
+*.key
+*.key.pub.bak
+*.pem
+*.p12
+*.pfx
+*.gpg
+*.asc
+id_rsa*
+id_ed25519*
+minisign.*
+*.minisign
+
+# age-encrypted secrets and backup identities (docs/specs/phase-3 §7–8)
+*.age
+age-identity*.txt
+recovery-key*.txt
+secrets.age
+
+# Publishing target configs and app settings copied in for debugging.
+# The real ones live in ~/.config/write-of-passage/ and may name accounts.
+targets.json
+settings.json
+!**/fixtures/**/settings.json
+!**/fixtures/**/targets.json
+
+# Substack session cookies and other copied browser sessions
+*cookie*.txt
+*cookies*.json
+
+# ── Local development data ──────────────────────────────────────────────
+# Isolated config/data/state dirs used with XDG overrides (see README).
+/.dev/
+
+# Test libraries and backups created by hand while developing.
+# They can contain real writing.
+/WriteOfPassage/
+/library/
+/test-library*/
+wop-backup-*/
+*.wop-tmp-*
+/.wop/
+fallback-backups/
+unsaved/
+
+# Exported posts, Instagram cards and import reports from manual testing
+/exports/
+/out/
+*.import-report.md
+
+# Logs (may contain file paths and account names)
+*.log
+logs/
+npm-debug.log*
+pnpm-debug.log*
+
+# ── Build output ────────────────────────────────────────────────────────
+node_modules/
+dist/
+dist-ssr/
+build/
+*.tsbuildinfo
+.vite/
+
+# Rust / Tauri
+target/
+src-tauri/target/
+src-tauri/gen/schemas/
+**/*.rs.bk
+
+# Packages built locally (released through CI, not git)
+*.AppImage
+*.deb
+*.rpm
+*.tar.gz
+*.sig
+# …but test fixtures (e.g. the Takeout sample for import tests) are committed
+!tests/fixtures/**
+SHA256SUMS*
+
+# ── Tests ───────────────────────────────────────────────────────────────
+coverage/
+.nyc_output/
+test-results/
+tests/e2e/screenshots/
+tests/e2e/reports/
+# Golden-image diffs written on failure (docs/specs/phase-6 §4)
+**/*.actual.png
+**/*.diff.png
+# cargo-fuzz crash artifacts and corpora (crashes can contain odd inputs; keep local)
+fuzz/artifacts/
+fuzz/corpus/
+fuzz/coverage/
+# Note: proptest-regressions/ is intentionally committed.
+
+# Docker volumes for the WordPress/Ghost/MinIO integration tests
+/docker/data/
+/docker/*-data/
+
+# ── Editors, OS and tools ───────────────────────────────────────────────
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+.directory
+
+# Claude Code local settings (may contain local paths and permissions)
+.claude/settings.local.json
