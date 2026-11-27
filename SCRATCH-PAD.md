@@ -14,10 +14,60 @@ A running log of important project discoveries, improvements, and ideas.
 
 <!-- Document ideas and potential enhancements for future consideration. -->
 
+- **Warn when a library or backup location is inside a git repository.** The app would look for a `.git` folder in the parent folders and ask for confirmation. Discussed for the Phase 0 picker, but not adopted; the README has a warning instead.
+- **Ignore `.wop/` folders anywhere** (`**/.wop/` in `.gitignore`), so a stray library inside the repo never leaks its search index, version history or logs. Not adopted yet.
+- Unofficial Substack draft creation, opt-in and experimental ([Phase 6 §2.5](docs/specs/phase-6-substack-and-instagram.md)).
+- Instagram sign-in through OAuth with a loopback or custom-scheme redirect, instead of pasting a token.
+- IndieAuth sign-in for Micropub.
+- Updating or deleting a post after it's published. Today every publish creates a new post.
+- WordPress tags (the API needs numeric tag ids, so they're skipped in v1).
+- An APT and RPM repository so system packages update themselves.
+- A Flatpak and a Flathub listing (app ID `io.github.e_mason03.WriteOfPassage`).
+- S3 or WebDAV backup targets.
+- v2: macOS and Windows, multi-device sync (maybe a CRDT layer later), and images in documents.
+
 ## Technical Discoveries
 
 <!-- Document important architectural insights, patterns, and implementation details. -->
 
+- **Purple can't be used for text on the dark backgrounds.** The palettes measure 1.7:1 to 3.3:1, below the 4.5:1 minimum, so dark mode uses purple only as a fill. Palette 5's orange accent on its purple measures 2.9:1, so that theme puts white text on purple fills. Lighter tints for links and focus rings are derived from the palette. See [PLAN §3.5](docs/PLAN.md).
+- **Markdown has no syntax for text size,** so inline sizes are stored as Pandoc bracketed spans (`[text]{.size-lg}`). Other Markdown tools show the brackets literally.
+- **pulldown-cmark emits no events for link reference definitions** (`[ref]: https://…`). Building a document only from block events would silently delete them on save, so the parser checks that every non-blank byte belongs to some block and keeps anything left over as raw text ([Phase 1 §5.1](docs/specs/phase-1-storage.md)).
+- **Markdown can't keep two lists of the same kind apart** when they're next to each other; they merge into one. So the editor merges them too, and there's no "restart numbering" in the middle of a list.
+- **Substack has no official publishing API.** v1 uses copy as rich text, then paste into Substack's editor.
+- **Instagram's API can't post text on its own.** Images must be JPEG and fetched from a public URL, carousels hold up to 10 images, captions are limited to 2,200 characters and 30 hashtags, and links in captions aren't clickable.
+- **Tauri's updater supports only the AppImage on Linux.** `.deb` and `.rpm` installs need a package repository or a manual update.
+- **inotify has a per-user watch limit** (`fs.inotify.max_user_watches`). Very large libraries need the polling fallback in [Phase 1 §7.6](docs/specs/phase-1-storage.md).
+- **App IDs can't contain a hyphen** in the username part, so `e-mason03` becomes `e_mason03`.
+- **`.gitignore` can't recognise a library by its contents,** so a library created in an uncovered folder inside the repo would be tracked.
+
 ## Blockers & Open Questions
 
 <!-- Document unresolved technical challenges and questions. -->
+
+None of these block Phase 0. Each one needs checking against current documentation or real testing before the phase that depends on it.
+
+**Phase 0**
+- Exact Tauri 2 system package names on Ubuntu 26.04 and the current Fedora (the README lists them from memory).
+- Which Fedora package provides `WebKitWebDriver` for end-to-end tests.
+- Whether WebKitGTK's `prefers-color-scheme` follows the GNOME and KDE dark-mode settings.
+
+**Phase 1**
+- Whether the pulldown-cmark post-pass for size spans holds up, or a hand-written inline parser is needed. Decide by week 2 of the phase.
+
+**Phase 2**
+- Whether the community `tiptap-footnotes` package fits the document model (one list of footnotes at the end, with stable ids).
+
+**Phase 5**
+- The value Ghost's Admin API expects in the `Accept-Version` header.
+- Whether common Micropub servers accept `post-status: draft`.
+
+**Phase 6**
+- Substack's new-post web address, and which formatting survives pasting into its editor: links, nested lists, numbered-list start numbers and endnotes.
+- Whether `tauri-plugin-clipboard-manager` can write HTML to the clipboard on Wayland and X11, under both GNOME and KDE.
+- Whether Instagram's newer Instagram Login route supports publishing without a linked Facebook Page.
+- Whether a Meta app in development mode can publish to its owner's account without app review. If it can't, the Instagram plan needs rethinking.
+- Instagram's token refresh endpoint and its current limit on posts per 24 hours.
+
+**Phase 7**
+- Whether mammoth keeps the start numbers of numbered lists when importing `.docx` files.
