@@ -42,12 +42,119 @@ impl Default for ThemeSettings {
     }
 }
 
+/// A heading preset's font: one of the bundled fonts, or the document's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum PresetFont {
+    #[default]
+    Inherit,
+    Literata,
+    SourceSerif4,
+    Inter,
+    JetbrainsMono,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum HeadingCase {
+    #[default]
+    Normal,
+    Uppercase,
+    SmallCaps,
+}
+
+/// The style of one heading level (Phase 2 spec §3).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HeaderPreset {
+    pub font: PresetFont,
+    pub size_em: f64,
+    pub weight: u16,
+    pub italic: bool,
+    pub case: HeadingCase,
+    pub space_before_em: f64,
+    pub space_after_em: f64,
+    pub numbered: bool,
+}
+
+impl Default for HeaderPreset {
+    fn default() -> Self {
+        Self {
+            font: PresetFont::Inherit,
+            size_em: 1.0,
+            weight: 600,
+            italic: false,
+            case: HeadingCase::Normal,
+            space_before_em: 1.0,
+            space_after_em: 0.4,
+            numbered: false,
+        }
+    }
+}
+
+impl HeaderPreset {
+    pub fn is_valid(&self) -> bool {
+        [400, 600, 700].contains(&self.weight)
+            && (0.75..=4.0).contains(&self.size_em)
+            && (0.0..=4.0).contains(&self.space_before_em)
+            && (0.0..=4.0).contains(&self.space_after_em)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HeaderPresets {
+    pub h1: HeaderPreset,
+    pub h2: HeaderPreset,
+    pub h3: HeaderPreset,
+}
+
+impl Default for HeaderPresets {
+    fn default() -> Self {
+        let base = HeaderPreset::default();
+        Self {
+            h1: HeaderPreset {
+                size_em: 2.0,
+                weight: 700,
+                space_before_em: 1.2,
+                ..base
+            },
+            h2: HeaderPreset {
+                size_em: 1.5,
+                ..base
+            },
+            h3: HeaderPreset {
+                size_em: 1.2,
+                italic: true,
+                space_before_em: 0.9,
+                space_after_em: 0.3,
+                ..base
+            },
+        }
+    }
+}
+
+impl HeaderPresets {
+    pub fn is_valid(&self) -> bool {
+        self.h1.is_valid() && self.h2.is_valid() && self.h3.is_valid()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EditorSettings {
     pub default_font: FontId,
     pub default_size: u8,
     pub zoom: f64,
+    /// Pages = words ÷ this (Phase 2 §2.5; Phase 4 page goals use it too).
+    pub words_per_page: u32,
+    pub autolink: bool,
+    pub smart_quotes: bool,
+    /// In focus mode, dim every paragraph but the current one.
+    pub focus_dim: bool,
+    /// Keep the current line centred vertically.
+    pub typewriter: bool,
+    pub header_presets: HeaderPresets,
 }
 
 impl Default for EditorSettings {
@@ -56,8 +163,37 @@ impl Default for EditorSettings {
             default_font: FontId::Literata,
             default_size: 18,
             zoom: 1.0,
+            words_per_page: 250,
+            autolink: true,
+            smart_quotes: true,
+            focus_dim: true,
+            typewriter: false,
+            header_presets: HeaderPresets::default(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum TreeSort {
+    #[default]
+    Manual,
+    Name,
+    Modified,
+}
+
+/// The Projects tree's view state for one library (Phase 2 §4.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct TreeState {
+    pub expanded: Vec<String>,
+    pub sort: TreeSort,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct ViewSettings {
+    pub show_word_counts: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -90,6 +226,9 @@ pub struct Settings {
     pub editor: EditorSettings,
     pub recent_documents: Vec<String>,
     pub layout: LayoutSettings,
+    /// By library id.
+    pub tree_state: std::collections::BTreeMap<String, TreeState>,
+    pub view: ViewSettings,
     /// Top-level keys this version doesn't know, kept so newer versions don't lose them.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -105,6 +244,8 @@ impl Default for Settings {
             editor: EditorSettings::default(),
             recent_documents: Vec::new(),
             layout: LayoutSettings::default(),
+            tree_state: Default::default(),
+            view: ViewSettings::default(),
             extra: Map::new(),
         }
     }
@@ -262,6 +403,11 @@ fn invalid_keys(s: &Settings) -> Vec<String> {
         ),
         ("editor.zoom", (0.5..=3.0).contains(&s.editor.zoom)),
         (
+            "editor.words_per_page",
+            (50..=2000).contains(&s.editor.words_per_page),
+        ),
+        ("editor.header_presets", s.editor.header_presets.is_valid()),
+        (
             "layout.left_width",
             PANEL_WIDTHS.contains(&s.layout.left_width),
         ),
@@ -289,6 +435,8 @@ fn reset_invalid(s: &mut Settings) -> Vec<String> {
             "theme.palette" => s.theme.palette = theme.palette,
             "editor.default_size" => s.editor.default_size = editor.default_size,
             "editor.zoom" => s.editor.zoom = editor.zoom,
+            "editor.words_per_page" => s.editor.words_per_page = editor.words_per_page,
+            "editor.header_presets" => s.editor.header_presets = editor.header_presets,
             "layout.left_width" => s.layout.left_width = layout.left_width,
             "layout.right_width" => s.layout.right_width = layout.right_width,
             _ => unreachable!("every checked key has a reset"),
@@ -499,6 +647,72 @@ mod tests {
         assert_eq!(warnings, vec![SettingsWarning::NewerSchema { version: 5 }]);
         store.update(json!({ "theme": { "palette": 2 } })).unwrap();
         assert_eq!(on_disk(&path)["schema_version"], json!(5));
+    }
+
+    #[test]
+    fn phase_2_defaults() {
+        let s = Settings::default();
+        assert_eq!(s.editor.words_per_page, 250);
+        assert!(s.editor.autolink && s.editor.smart_quotes && s.editor.focus_dim);
+        assert!(!s.editor.typewriter);
+        assert!(!s.view.show_word_counts);
+        let h = &s.editor.header_presets;
+        assert_eq!((h.h1.size_em, h.h1.weight, h.h1.italic), (2.0, 700, false));
+        assert_eq!((h.h2.size_em, h.h2.weight, h.h2.italic), (1.5, 600, false));
+        assert_eq!((h.h3.size_em, h.h3.weight, h.h3.italic), (1.2, 600, true));
+        assert!(!h.h1.numbered && !h.h2.numbered && !h.h3.numbered);
+        assert_eq!(h.h1.font, PresetFont::Inherit);
+        assert_eq!(serde_json::to_value(h.h1).unwrap()["case"], json!("normal"));
+    }
+
+    #[test]
+    fn tree_state_is_kept_per_library() {
+        let (_dir, path) = setup();
+        let (mut store, _) = SettingsStore::load_or_init(path.clone()).unwrap();
+        store
+            .update(json!({ "tree_state": { "lib-a": { "expanded": ["x"], "sort": "name" } } }))
+            .unwrap();
+        let s = store
+            .update(json!({ "tree_state": { "lib-b": { "sort": "modified" } } }))
+            .unwrap();
+        assert_eq!(s.tree_state["lib-a"].expanded, vec!["x".to_string()]);
+        assert_eq!(s.tree_state["lib-a"].sort, TreeSort::Name);
+        assert_eq!(s.tree_state["lib-b"].sort, TreeSort::Modified);
+        assert!(s.tree_state["lib-b"].expanded.is_empty());
+        assert_eq!(on_disk(&path)["tree_state"]["lib-a"]["sort"], json!("name"));
+    }
+
+    #[test]
+    fn invalid_editor_values_are_rejected() {
+        let (_dir, path) = setup();
+        let (mut store, _) = SettingsStore::load_or_init(path).unwrap();
+        for patch in [
+            json!({ "editor": { "words_per_page": 0 } }),
+            json!({ "editor": { "header_presets": { "h1": { "weight": 500 } } } }),
+            json!({ "editor": { "header_presets": { "h2": { "size_em": 40.0 } } } }),
+            json!({ "editor": { "header_presets": { "h3": { "case": "wavy" } } } }),
+            json!({ "tree_state": { "lib": { "sort": "random" } } }),
+        ] {
+            assert_eq!(
+                store.update(patch.clone()).unwrap_err().code,
+                ErrorCode::SettingsInvalid,
+                "{patch}"
+            );
+        }
+        let s = store
+            .update(json!({ "editor": { "header_presets": { "h1": { "numbered": true, "font": "inter" } } } }))
+            .unwrap();
+        assert!(s.editor.header_presets.h1.numbered);
+        assert_eq!(s.editor.header_presets.h1.font, PresetFont::Inter);
+        assert_eq!(s.editor.header_presets.h1.size_em, 2.0);
+    }
+
+    #[test]
+    fn header_presets_validate_on_their_own() {
+        let mut p = HeaderPresets::default();
+        assert!(p.is_valid());
+        p.h2.space_after_em = -1.0;
+        assert!(!p.is_valid());
     }
 
     #[test]

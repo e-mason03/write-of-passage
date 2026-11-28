@@ -2,7 +2,7 @@
 
 use rusqlite::{Connection, OptionalExtension, params};
 use rusqlite_migration::{M, Migrations};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -16,7 +16,7 @@ fn migrations() -> Migrations<'static> {
 
 const SCHEMA_VERSION: i64 = 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Project,
@@ -60,10 +60,16 @@ pub struct NodeRow {
     pub trashed_at: Option<String>,
 }
 
+/// Marks around matches in `SearchHit::snippet`: private-use characters, so
+/// brackets in the text can't be mistaken for them.
+pub const MATCH_START: char = '\u{E000}';
+pub const MATCH_END: char = '\u{E001}';
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SearchHit {
     pub id: String,
     pub title: String,
+    pub project_id: String,
     pub snippet: String,
 }
 
@@ -219,6 +225,8 @@ impl Index {
     /// documents that no longer exist is dropped.
     pub fn sync(&mut self, rows: &[NodeRow], texts: &[DocText]) -> rusqlite::Result<()> {
         let tx = self.conn.transaction()?;
+        // Rows go in by path, so a trashed child (under `.wop/`) can come before its parent.
+        tx.pragma_update(None, "defer_foreign_keys", "ON")?;
         tx.execute("DELETE FROM nodes", [])?;
         {
             let mut insert = tx.prepare(
@@ -285,7 +293,8 @@ impl Index {
             return Ok(Vec::new());
         };
         let mut stmt = self.conn.prepare(
-            "SELECT doc_text.id, doc_text.title, snippet(doc_text, 2, '[', ']', '…', 12)
+            "SELECT doc_text.id, doc_text.title, nodes.project_id,
+                    snippet(doc_text, 2, char(57344), char(57345), '…', 12)
              FROM doc_text JOIN nodes ON nodes.id = doc_text.id
              WHERE doc_text MATCH ?1 AND nodes.trashed_at IS NULL
              ORDER BY rank LIMIT ?2",
@@ -294,7 +303,8 @@ impl Index {
             Ok(SearchHit {
                 id: r.get(0)?,
                 title: r.get(1)?,
-                snippet: r.get(2)?,
+                project_id: r.get(2)?,
+                snippet: r.get(3)?,
             })
         })?;
         rows.collect()
@@ -411,7 +421,9 @@ mod tests {
         let hits = ix.search("walk cafe", 10).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].id, "a");
-        assert!(hits[0].snippet.contains("[walking]"), "{}", hits[0].snippet);
+        assert_eq!(hits[0].project_id, "p");
+        let marked = format!("{MATCH_START}walking{MATCH_END}");
+        assert!(hits[0].snippet.contains(&marked), "{}", hits[0].snippet);
         assert!(ix.search("\"unbalanced AND (", 10).is_ok());
         assert!(ix.search("   ", 10).unwrap().is_empty());
     }

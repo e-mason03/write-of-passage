@@ -287,34 +287,54 @@ pub fn scalar(value: &str) -> String {
 
 /// Sets the `id` in a file's front matter, changing nothing else (spec §7.3).
 pub fn set_id(source: &str, id: &str) -> String {
+    set_key(source, "id", id)
+}
+
+/// Sets the `title` in a file's front matter, changing nothing else (Phase 2 §4.2).
+pub fn set_title(source: &str, title: &str) -> String {
+    set_key(source, "title", title)
+}
+
+/// Replaces `key`'s entry, or inserts it after the known keys that come before it.
+fn set_key(source: &str, key: &str, value: &str) -> String {
     let (bom, rest) = match source.strip_prefix('\u{feff}') {
         Some(rest) => ("\u{feff}", rest),
         None => ("", source),
     };
-    let line = format!("id: {}\n", scalar(id));
+    let line = format!("{key}: {}\n", scalar(value));
     let sp = split(rest);
     let segs = sp.yaml.and_then(segments);
     let (Some(yaml), Some(segs)) = (sp.yaml, segs) else {
         return format!("{bom}---\n{line}---\n\n{rest}");
     };
+    let lines: Vec<&str> = yaml.split_inclusive('\n').collect();
+    let start_of = |i: usize| -> usize {
+        segs.get(i)
+            .map_or(lines.len(), |s| s.first_line - LINE_BASE)
+            .min(lines.len())
+    };
     let mut out = String::with_capacity(source.len() + line.len());
     out.push_str(bom);
     out.push_str(&rest[..sp.yaml_start]);
-    match segs.iter().position(|s| s.key == "id") {
+    match segs.iter().position(|s| s.key == key) {
         None => {
+            let earlier: Vec<&str> = KNOWN_KEYS
+                .iter()
+                .take_while(|k| **k != key)
+                .copied()
+                .collect();
+            let at = segs
+                .iter()
+                .rposition(|s| earlier.contains(&s.key.as_str()))
+                .map_or(0, |i| start_of(i + 1));
+            out.push_str(&lines[..at].concat());
             out.push_str(&line);
-            out.push_str(yaml);
+            out.push_str(&lines[at..].concat());
         }
         Some(i) => {
-            let lines: Vec<&str> = yaml.split_inclusive('\n').collect();
-            let from = segs[i].first_line - LINE_BASE;
-            let to = segs
-                .get(i + 1)
-                .map_or(lines.len(), |n| n.first_line - LINE_BASE)
-                .min(lines.len());
-            out.push_str(&lines[..from].concat());
+            out.push_str(&lines[..start_of(i)].concat());
             out.push_str(&line);
-            out.push_str(&lines[to..].concat());
+            out.push_str(&lines[start_of(i + 1)..].concat());
         }
     }
     out.push_str(&rest[sp.yaml_start + yaml.len()..]);
@@ -511,5 +531,43 @@ mod tests {
     #[test]
     fn set_id_keeps_a_byte_order_mark_first() {
         assert_eq!(set_id("\u{feff}x", "a"), "\u{feff}---\nid: a\n---\n\nx");
+    }
+
+    #[test]
+    fn set_title_replaces_only_the_title_line() {
+        let src = "---\nid: a\ntitle: Old # c\ntags: [a]\n---\n* not canonical  \n";
+        assert_eq!(
+            set_title(src, "New: name"),
+            "---\nid: a\ntitle: \"New: name\"\ntags: [a]\n---\n* not canonical  \n"
+        );
+    }
+
+    #[test]
+    fn set_title_goes_after_the_id_when_missing() {
+        let src = "---\nid: a\nfont: inter\n---\nx\n";
+        assert_eq!(
+            set_title(src, "T"),
+            "---\nid: a\ntitle: T\nfont: inter\n---\nx\n"
+        );
+        assert_eq!(
+            set_title("---\nfont: inter\n---\nx", "T"),
+            "---\ntitle: T\nfont: inter\n---\nx"
+        );
+        assert_eq!(set_title("x\n", "T"), "---\ntitle: T\n---\n\nx\n");
+    }
+
+    #[test]
+    fn set_title_reads_back() {
+        for title in [
+            "Plain",
+            "With: colon",
+            "# hash",
+            "  spaced  ",
+            "Ünïcode — dash",
+        ] {
+            let out = set_title("---\nid: a\n---\nBody\n", title);
+            let yaml = split(&out).yaml.unwrap();
+            assert_eq!(meta_of(yaml).title.as_deref(), Some(title), "{title:?}");
+        }
     }
 }

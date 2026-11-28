@@ -52,6 +52,8 @@ pub struct TreeNode {
     pub name: String,
     /// For a project or folder, the sum over its subtree.
     pub word_count: u32,
+    /// Last modified, in ms since the epoch. For a project or folder, the latest in its subtree.
+    pub modified: i64,
     pub children: Vec<TreeNode>,
 }
 
@@ -83,17 +85,17 @@ pub struct NewDocDefaults {
     pub size: u32,
 }
 
-struct State {
-    index: Index,
+pub(super) struct State {
+    pub(super) index: Index,
     /// Hashes of files the app wrote, by path, so the watcher doesn't report them.
-    own_writes: HashMap<String, String>,
+    pub(super) own_writes: HashMap<String, String>,
 }
 
 pub struct Library {
-    root: PathBuf,
+    pub(super) root: PathBuf,
     device_id: String,
     state: Mutex<State>,
-    events: EventSink,
+    pub(super) events: EventSink,
     fresh: Fresh,
 }
 
@@ -137,7 +139,7 @@ impl Library {
         self.fresh
     }
 
-    fn lock(&self) -> AppResult<MutexGuard<'_, State>> {
+    pub(super) fn lock(&self) -> AppResult<MutexGuard<'_, State>> {
         self.state
             .lock()
             .map_err(|_| AppError::new(ErrorCode::Internal, "Internal state is unavailable."))
@@ -173,7 +175,7 @@ impl Library {
         })
     }
 
-    fn scan_into(&self, st: &mut State, reuse: bool) -> AppResult<Vec<LibraryEvent>> {
+    pub(super) fn scan_into(&self, st: &mut State, reuse: bool) -> AppResult<Vec<LibraryEvent>> {
         let before = st.index.nodes()?;
         // Files the scan rewrote to add an id are indexed with their new hash, so
         // the rescan their write triggers finds nothing new.
@@ -476,11 +478,14 @@ pub fn build_tree(rows: &[NodeRow]) -> Vec<TreeNode> {
             Kind::Document => n.word_count.unwrap_or(0),
             _ => children.iter().map(|c| c.word_count).sum(),
         };
+        let own = n.mtime_ns / 1_000_000;
+        let modified = children.iter().map(|c| c.modified).fold(own, i64::max);
         TreeNode {
             id: n.id.clone(),
             kind: n.kind,
             name: n.name.clone(),
             word_count,
+            modified,
             children,
         }
     }
@@ -495,7 +500,7 @@ pub fn build_tree(rows: &[NodeRow]) -> Vec<TreeNode> {
         .unwrap_or_default()
 }
 
-fn find(nodes: &[TreeNode], id: &str) -> Option<TreeNode> {
+pub(super) fn find(nodes: &[TreeNode], id: &str) -> Option<TreeNode> {
     nodes.iter().find_map(|n| {
         if n.id == id {
             Some(n.clone())

@@ -5,10 +5,12 @@ pub mod href;
 pub mod index;
 pub mod names;
 pub mod parse;
+pub mod raw_text;
 pub mod safe_write;
 pub mod scan;
 pub mod serialize;
 pub mod service;
+pub mod tree;
 pub mod watcher;
 pub mod wordcount;
 

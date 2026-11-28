@@ -1,16 +1,19 @@
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::library::{self, FolderState, LibraryInfo};
 use crate::logging;
-use crate::settings::{Settings, SettingsStore, SettingsWarning};
-use crate::storage::ast::{DocBody, Meta};
-use crate::storage::index::{Fresh, SearchHit};
+use crate::settings::{HeaderPresets, Settings, SettingsStore, SettingsWarning};
+use crate::storage::ast::{DocBody, Document, Meta};
+use crate::storage::index::{Fresh, Kind, SearchHit};
 use crate::storage::service::{DocLoad, DocSaved, Library, NewDocDefaults, Rebuilt, TreeNode};
+use crate::storage::tree::{Renamed, TRASH_MAX_AGE, TrashItem};
 use crate::storage::watcher::{self, LibraryWatcher};
+use crate::unsaved;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
 
 pub struct AppState {
     pub settings: Mutex<SettingsStore>,
@@ -64,6 +67,7 @@ fn start_library(app: &AppHandle, state: &AppState, root: &Path) -> AppResult<()
         Err(e) => tracing::warn!(error = %e, "file watcher unavailable"),
     }
     *lock(&state.library)? = Some(lib.clone());
+    let weak = Arc::downgrade(&lib);
     std::thread::spawn(move || {
         let result = match lib.fresh() {
             Fresh::Existing => lib.refresh(),
@@ -74,8 +78,24 @@ fn start_library(app: &AppHandle, state: &AppState, root: &Path) -> AppResult<()
         if let Err(e) = result {
             tracing::error!(error = %e, "library scan failed");
         }
+        drop(lib);
+        purge_daily(weak);
     });
     Ok(())
+}
+
+/// Empties old trash entries now and every 24 hours while the library is open (Phase 2 §4.3).
+fn purge_daily(lib: std::sync::Weak<Library>) {
+    const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+    while let Some(lib) = lib.upgrade() {
+        match lib.trash_purge(chrono::Utc::now(), TRASH_MAX_AGE) {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(count = n, "purged old trash entries"),
+            Err(e) => tracing::warn!(error = %e, "trash purge failed"),
+        }
+        drop(lib);
+        std::thread::sleep(DAY);
+    }
 }
 
 fn library(state: &State<AppState>) -> AppResult<Arc<Library>> {
@@ -169,18 +189,185 @@ pub fn doc_save(
     library(&state)?.doc_save(&id, meta, ast, &base_hash, dirty)
 }
 
-#[tauri::command]
-pub fn doc_create(state: State<AppState>, parent_id: String, title: String) -> AppResult<TreeNode> {
+fn doc_defaults(state: &State<AppState>) -> AppResult<NewDocDefaults> {
     let editor = lock(&state.settings)?.get().editor.clone();
     let font = serde_json::to_value(editor.default_font)
         .ok()
         .and_then(|v| v.as_str().map(str::to_string))
         .unwrap_or_else(|| "literata".into());
-    let defaults = NewDocDefaults {
+    Ok(NewDocDefaults {
         font,
         size: u32::from(editor.default_size),
-    };
+    })
+}
+
+#[tauri::command]
+pub fn doc_create(state: State<AppState>, parent_id: String, title: String) -> AppResult<TreeNode> {
+    let defaults = doc_defaults(&state)?;
     library(&state)?.doc_create(&parent_id, &title, &defaults)
+}
+
+/// Canonical Markdown for an editor document, for the conflict diff (Phase 2 §2.6).
+#[tauri::command]
+pub fn doc_markdown(meta: Meta, ast: DocBody) -> String {
+    crate::storage::serialize::serialize(&Document {
+        meta,
+        blocks: ast.blocks,
+        footnotes: ast.footnotes,
+    })
+}
+
+#[tauri::command]
+pub fn raw_to_paragraphs(text: String) -> Vec<String> {
+    crate::storage::raw_text::raw_to_paragraphs(&text)
+}
+
+#[tauri::command]
+pub fn node_create(
+    state: State<AppState>,
+    parent_id: Option<String>,
+    kind: Kind,
+    name: String,
+) -> AppResult<TreeNode> {
+    let defaults = doc_defaults(&state)?;
+    library(&state)?.node_create(parent_id.as_deref(), kind, &name, &defaults)
+}
+
+#[tauri::command]
+pub fn node_rename(state: State<AppState>, id: String, name: String) -> AppResult<Renamed> {
+    library(&state)?.node_rename(&id, &name)
+}
+
+#[tauri::command]
+pub fn node_move(
+    state: State<AppState>,
+    id: String,
+    new_parent_id: String,
+    index: usize,
+) -> AppResult<()> {
+    library(&state)?.node_move(&id, &new_parent_id, index)
+}
+
+#[tauri::command]
+pub fn node_duplicate(state: State<AppState>, id: String) -> AppResult<TreeNode> {
+    library(&state)?.node_duplicate(&id)
+}
+
+#[tauri::command]
+pub fn node_trash(state: State<AppState>, id: String) -> AppResult<()> {
+    library(&state)?.node_trash(&id, chrono::Utc::now())
+}
+
+#[tauri::command]
+pub fn trash_list(state: State<AppState>) -> AppResult<Vec<TrashItem>> {
+    library(&state)?.trash_list()
+}
+
+#[tauri::command]
+pub fn trash_restore(state: State<AppState>, id: String) -> AppResult<TreeNode> {
+    library(&state)?.trash_restore(&id)
+}
+
+#[tauri::command]
+pub fn trash_delete(state: State<AppState>, id: String) -> AppResult<()> {
+    library(&state)?.trash_delete(&id)
+}
+
+#[tauri::command]
+pub fn trash_empty(state: State<AppState>) -> AppResult<usize> {
+    library(&state)?.trash_empty()
+}
+
+#[tauri::command]
+pub fn project_presets_get(
+    state: State<AppState>,
+    project_id: String,
+) -> AppResult<Option<HeaderPresets>> {
+    library(&state)?.project_presets(&project_id)
+}
+
+#[tauri::command]
+pub fn project_presets_set(
+    state: State<AppState>,
+    project_id: String,
+    presets: Option<HeaderPresets>,
+) -> AppResult<()> {
+    library(&state)?.set_project_presets(&project_id, presets)
+}
+
+/// End-to-end tests set this to a file that records what would have been opened.
+const OPENER_LOG: &str = "WOP_E2E_OPENER_LOG";
+
+fn log_open(what: &str) -> bool {
+    let Some(path) = std::env::var_os(OPENER_LOG).filter(|p| !p.is_empty()) else {
+        return false;
+    };
+    use std::io::Write;
+    let written = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut f| writeln!(f, "{what}"));
+    if let Err(e) = written {
+        tracing::warn!(error = %e, "couldn't write the opener log");
+    }
+    true
+}
+
+/// Opens a link in the system browser or mail client, after checking its scheme again.
+#[tauri::command]
+pub fn link_open(app: AppHandle, url: String) -> AppResult<()> {
+    if !crate::storage::href::is_valid(&url) {
+        return Err(AppError::new(
+            ErrorCode::LinkInvalid,
+            "Only web (https://) and email links can be opened.",
+        ));
+    }
+    if log_open(&format!("open {url}")) {
+        return Ok(());
+    }
+    app.opener().open_url(&url, None::<&str>).map_err(|e| {
+        tracing::warn!(error = %e, "couldn't open a link");
+        AppError::new(ErrorCode::Io, "The link couldn't be opened.")
+    })
+}
+
+/// "Reveal in file manager", falling back to opening the parent folder.
+#[tauri::command]
+pub fn node_reveal(app: AppHandle, state: State<AppState>, id: String) -> AppResult<()> {
+    let path = library(&state)?.node_path(&id)?;
+    if log_open(&format!("reveal {}", path.display())) {
+        return Ok(());
+    }
+    if let Err(e) = app.opener().reveal_item_in_dir(&path) {
+        tracing::info!(error = %e, "reveal failed; opening the folder instead");
+        let dir = path.parent().unwrap_or(&path);
+        std::process::Command::new("xdg-open")
+            .arg(dir)
+            .spawn()
+            .map_err(AppError::from)?;
+    }
+    Ok(())
+}
+
+fn unsaved_dir() -> AppResult<PathBuf> {
+    unsaved::default_dir()
+        .ok_or_else(|| AppError::new(ErrorCode::Io, "There's no folder for unsaved changes."))
+}
+
+#[tauri::command]
+pub fn unsaved_write(id: String, content: Value) -> AppResult<()> {
+    unsaved::write(&unsaved_dir()?, &id, &content)
+}
+
+#[tauri::command]
+pub fn unsaved_list() -> AppResult<Vec<Value>> {
+    Ok(unsaved::list(&unsaved_dir()?))
+}
+
+#[tauri::command]
+pub fn unsaved_discard(id: String) -> AppResult<()> {
+    unsaved::discard(&unsaved_dir()?, &id)
 }
 
 #[tauri::command]

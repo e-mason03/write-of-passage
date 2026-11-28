@@ -751,6 +751,13 @@ fn build_rows(
         });
         texts.extend(d.text);
     }
+    // A trashed item can outlive its parent; the index's foreign key needs a real one.
+    let ids: HashSet<String> = rows.iter().map(|r| r.id.clone()).collect();
+    for r in rows.iter_mut() {
+        if r.parent_id.as_ref().is_some_and(|p| !ids.contains(p)) {
+            r.parent_id = None;
+        }
+    }
     rows.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     ScanResult {
         rows,
@@ -994,5 +1001,29 @@ mod tests {
         assert_eq!(gone.trashed_at.as_deref(), Some("2026-11-27T10:00:00Z"));
         assert_eq!(gone.sort_index, 2);
         assert_eq!(gone.word_count, Some(2));
+    }
+
+    #[test]
+    fn a_trashed_document_whose_parent_is_gone_has_no_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "P/keep.md", "k\n");
+        let entry = ".wop/trash/2026-11-27T10-00-00Z__x";
+        write(
+            dir.path(),
+            &format!("{entry}/Gone.md"),
+            &format!("---\nid: {ID_A}\n---\n"),
+        );
+        write(
+            dir.path(),
+            &format!("{entry}/trash.json"),
+            &format!(
+                r#"{{"id":"{ID_A}","kind":"document","original_rel_path":"P/F/Gone.md","original_parent_id":"00000000-0000-4000-8000-0000000000ff","original_index":0,"trashed_at":"2026-11-27T10:00:00Z"}}"#
+            ),
+        );
+        let r = scan(dir.path(), &[], true).unwrap();
+        let gone = r.rows.iter().find(|n| n.id == ID_A).unwrap();
+        assert_eq!(gone.parent_id, None);
+        let mut ix = super::super::index::Index::in_memory();
+        ix.sync(&r.rows, &r.texts).unwrap();
     }
 }
