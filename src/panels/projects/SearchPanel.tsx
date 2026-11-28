@@ -34,11 +34,14 @@ export function snippetParts(
   return parts.filter((p) => p.text);
 }
 
+/** Library search. With an empty box, the tree shows below it as usual. */
 export function SearchPanel({
   tree,
+  onSearching,
   onClose,
 }: {
   tree: TreeNode[];
+  onSearching: (searching: boolean) => void;
   onClose: () => void;
 }) {
   const ws = useWorkspaceApi();
@@ -70,10 +73,15 @@ export function SearchPanel({
   }, [query]);
 
   const open = (hit: SearchHit) => ws.getState().open(hit.id, query);
-  const shown = query.trim() ? hits : [];
+  const searching = query.trim() !== "";
+  const shown = searching ? hits : [];
+  useEffect(() => onSearching(searching), [searching, onSearching]);
 
   return (
-    <div className="search-panel" role="search">
+    <div
+      className={`search-panel${searching ? " searching" : ""}`}
+      role="search"
+    >
       <div className="search-head">
         <input
           ref={input}

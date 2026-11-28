@@ -232,7 +232,11 @@ function ShellInner({
             className="collapsed-tab"
             onClick={() => toggle("left")}
             aria-label="Show Projects panel"
+            title="Show (Ctrl+\)"
           >
+            <span className="arrow" aria-hidden="true">
+              ›
+            </span>
             Projects
           </button>
         ) : (
@@ -267,7 +271,11 @@ function ShellInner({
             className="collapsed-tab"
             onClick={() => toggle("right")}
             aria-label="Show Goals panel"
+            title="Show (Ctrl+Shift+\)"
           >
+            <span className="arrow" aria-hidden="true">
+              ‹
+            </span>
             Goals
           </button>
         ) : (

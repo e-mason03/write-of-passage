@@ -1,3 +1,4 @@
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useEffect, useState } from "react";
 import {
   ipc,
@@ -37,6 +38,14 @@ export function App() {
   const [fatal, setFatal] = useState<AppError | null>(null);
   const [library, setLibrary] = useState<LibraryInfo | null>(null);
   const [windowTheme, setWindowTheme] = useState<Variant>("dark");
+
+  // Open maximized every time. This runs after the window-state plugin restores
+  // the last size, which the restore button still returns to.
+  useEffect(() => {
+    getCurrentWindow()
+      .maximize()
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!forwarding) {

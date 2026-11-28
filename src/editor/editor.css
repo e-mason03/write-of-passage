@@ -45,19 +45,29 @@
   margin: auto;
 }
 
+/* The document fills the pane, so its focus ring reaches the bottom (focus mode too). */
+.doc-column {
+  display: flex;
+  min-height: 100%;
+}
 .doc {
+  flex: 1;
+  width: 100%;
   font-family: var(--doc-font);
   font-size: var(--doc-size);
   line-height: 1.6;
   max-width: 68ch;
   margin: 0 auto;
   padding: 48px 24px 40vh;
-  outline: none;
   counter-reset: h1;
   overflow-wrap: break-word;
 }
 .doc p {
   margin: 0 0 0.9em;
+}
+/* Inside the edge: the scroll area would clip a ring drawn outside it. */
+.doc:focus-visible {
+  outline-offset: -2px;
 }
 .doc ::selection {
   background: var(--wop-fill);

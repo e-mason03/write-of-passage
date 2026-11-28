@@ -335,6 +335,11 @@ describe("Phase 2: writing and organizing", () => {
     await browser.keys(["Control", "Shift", "f"]);
     const input = $("input[aria-label='Search all documents']");
     await input.waitForDisplayed();
+    const treeShown = () =>
+      browser.execute(
+        () => !document.querySelector(".tree-box")?.hasAttribute("hidden"),
+      );
+    expect(await treeShown()).toBe(true);
     await input.setValue("zephyr");
     await browser.waitUntil(
       () =>
@@ -348,6 +353,22 @@ describe("Phase 2: writing and organizing", () => {
     await browser.keys("Enter");
     await $(".doc .search-match").waitForDisplayed();
     await expect($(".doc .search-match")).toHaveText("zephyr");
+    expect(await treeShown()).toBe(false);
+    // An empty search box shows the tree again.
+    await browser.execute(() => {
+      const box = document.querySelector(
+        "input[aria-label='Search all documents']",
+      ) as HTMLInputElement;
+      const set = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      set?.call(box, "");
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await browser.waitUntil(treeShown, {
+      timeoutMsg: "the tree didn't come back",
+    });
     await $("button[aria-label='Close search']").click();
   });
 

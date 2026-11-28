@@ -5,14 +5,25 @@
   flex-direction: column;
   overflow: hidden;
 }
-.projects,
-.search-panel {
+.projects {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
   gap: 6px;
   padding: 8px 0 0;
+}
+.search-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.search-panel.searching {
+  flex: 1;
+  min-height: 0;
+}
+.tree-box[hidden] {
+  display: none;
 }
 .projects-actions {
   display: flex;

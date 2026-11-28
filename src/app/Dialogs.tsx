@@ -11,11 +11,14 @@ export function Modal({
   onClose,
   children,
   className = "",
+  closeButton = true,
 }: {
   title: string;
   onClose: () => void;
   children: ReactNode;
   className?: string;
+  /** Dialogs with their own Cancel button don't need one in the header. */
+  closeButton?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -48,7 +51,7 @@ export function Modal({
         >
           <header>
             <h2>{title}</h2>
-            <button onClick={onClose}>Close</button>
+            {closeButton && <button onClick={onClose}>Close</button>}
           </header>
           {children}
         </div>
@@ -71,7 +74,12 @@ export function ConfirmDialog({
   onCancel: () => void;
 }) {
   return (
-    <Modal title={title} onClose={onCancel} className="small">
+    <Modal
+      title={title}
+      onClose={onCancel}
+      className="small"
+      closeButton={false}
+    >
       <p>{message}</p>
       <div className="row">
         <button className="primary" onClick={onConfirm}>

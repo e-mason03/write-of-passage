@@ -98,6 +98,8 @@ export function ProjectsPanel({
   const sort: TreeSort = treeState?.sort ?? "manual";
 
   const [filter, setFilter] = useState("");
+  /** Whether the library search has text, which hides the tree. */
+  const [searching, setSearching] = useState(false);
   const [menu, setMenu] = useState<{
     x: number;
     y: number;
@@ -402,14 +404,6 @@ export function ProjectsPanel({
     });
   };
 
-  if (searchOpen)
-    return (
-      <SearchPanel
-        tree={tree}
-        onClose={() => ws.getState().set({ searchOpen: false })}
-      />
-    );
-
   const hasProjects = tree.some((p) => p.id !== UNSORTED_ID);
   return (
     <div className="projects">
@@ -472,25 +466,42 @@ export function ProjectsPanel({
           View
         </button>
       </div>
-      <input
-        className="filter"
-        type="search"
-        placeholder="Filter by name"
-        aria-label="Filter the tree by name"
-        value={filter}
-        onChange={(e) => setFilter(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") setFilter("");
-          if (e.key === "ArrowDown")
-            treeApi.current?.focus(treeApi.current.firstNode);
-        }}
-      />
+      {searchOpen ? (
+        <SearchPanel
+          tree={tree}
+          onSearching={setSearching}
+          onClose={() => {
+            setSearching(false);
+            ws.getState().set({ searchOpen: false });
+          }}
+        />
+      ) : (
+        <input
+          className="filter"
+          type="search"
+          placeholder="Filter by name"
+          aria-label="Filter the tree by name"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setFilter("");
+            if (e.key === "ArrowDown")
+              treeApi.current?.focus(treeApi.current.firstNode);
+          }}
+        />
+      )}
       {!hasProjects && tree.length === 0 && (
         <p className="muted placeholder">
           No projects yet. Make one with + Project.
         </p>
       )}
-      <div className="tree-box" ref={box} onKeyDownCapture={onKeyDownCapture}>
+      {/* Kept mounted under the results, so it comes back as soon as the search is empty. */}
+      <div
+        className="tree-box"
+        ref={box}
+        hidden={searchOpen && searching}
+        onKeyDownCapture={onKeyDownCapture}
+      >
         <Tree<Row>
           ref={treeApi}
           data={rows}

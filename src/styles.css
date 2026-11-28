@@ -196,6 +196,17 @@ button.primary {
   border: none;
   background: var(--wop-surface);
   padding: 12px 4px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.collapsed-tab .arrow {
+  writing-mode: horizontal-tb;
+  font-size: 16px;
+  line-height: 1;
+}
+.collapsed-tab:hover {
+  background: var(--wop-surface-2);
 }
 
 /* Settings */
