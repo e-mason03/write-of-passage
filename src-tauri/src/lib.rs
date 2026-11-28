@@ -7,7 +7,6 @@ pub mod storage;
 
 use commands::AppState;
 use settings::SettingsStore;
-use std::sync::Mutex;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -27,10 +26,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
-        .manage(AppState {
-            settings: Mutex::new(store),
-            warnings: Mutex::new(warnings),
-        })
+        .manage(AppState::new(store, warnings))
         .invoke_handler(tauri::generate_handler![
             commands::app_startup,
             commands::settings_get,
@@ -38,6 +34,12 @@ pub fn run() {
             commands::library_inspect,
             commands::library_open,
             commands::library_create,
+            commands::library_tree,
+            commands::doc_load,
+            commands::doc_save,
+            commands::doc_create,
+            commands::search,
+            commands::index_rebuild,
             commands::log_frontend,
         ])
         .run(tauri::generate_context!())

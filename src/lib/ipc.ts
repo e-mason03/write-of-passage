@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { DocBody, Meta } from "../storage/ast";
 import type { VariantChoice } from "../theme/tokens";
 
-// Mirrors the Rust types in src-tauri/src (settings.rs, library.rs, error.rs).
+// Mirrors the Rust types in src-tauri/src (settings.rs, library.rs, error.rs,
+// storage/service.rs). The AST types are generated in src/storage/ast.ts.
 
 export type ErrorCode =
   | "library-not-found"
@@ -9,6 +11,10 @@ export type ErrorCode =
   | "library-invalid"
   | "library-exists"
   | "settings-invalid"
+  | "library-not-open"
+  | "doc-not-found"
+  | "doc-conflict"
+  | "name-invalid"
   | "io"
   | "internal";
 
@@ -63,6 +69,57 @@ export interface Startup {
   default_library_path: string | null;
 }
 
+export type NodeKind = "project" | "folder" | "document";
+
+export interface TreeNode {
+  id: string;
+  kind: NodeKind;
+  name: string;
+  /** For a project or folder, the sum over its subtree. */
+  word_count: number;
+  children: TreeNode[];
+}
+
+export interface DocLoad {
+  meta: Meta;
+  ast: DocBody;
+  /** Content hash at load time; pass it back to `docSave` as `baseHash`. */
+  hash: string;
+  word_count: number;
+}
+
+export interface DocSaved {
+  hash: string;
+  word_count: number;
+  written: boolean;
+}
+
+export interface SearchHit {
+  id: string;
+  title: string;
+  /** Matches are wrapped in [ and ]. */
+  snippet: string;
+}
+
+export interface Rebuilt {
+  documents: number;
+  ms: number;
+}
+
+/** A `doc-conflict` error carries the version on disk as its detail. */
+export type DocConflictDetail = DocLoad;
+
+/** Events from the backend (Phase 1 spec §9) and their payloads. */
+export interface LibraryEvents {
+  "library://changed": { node_ids: string[] };
+  "doc://changed-on-disk": { id: string; hash: string };
+  "doc://removed": { id: string };
+  /** The inotify watch limit was hit; changes are now polled every 5 s. */
+  "library://watch-polling": Record<string, never>;
+}
+
+export const UNSORTED_ID = "00000000-0000-0000-0000-000000000000";
+
 export function isAppError(value: unknown): value is AppError {
   return (
     typeof value === "object" &&
@@ -104,6 +161,20 @@ export function createIpc(call: Invoke) {
     libraryOpen: (path: string) => send<LibraryInfo>("library_open", { path }),
     libraryCreate: (path: string) =>
       send<LibraryInfo>("library_create", { path }),
+    libraryTree: () => send<TreeNode[]>("library_tree"),
+    docLoad: (id: string) => send<DocLoad>("doc_load", { id }),
+    docSave: (
+      id: string,
+      meta: Meta,
+      ast: DocBody,
+      baseHash: string,
+      dirty: boolean,
+    ) => send<DocSaved>("doc_save", { id, meta, ast, baseHash, dirty }),
+    docCreate: (parentId: string, title: string) =>
+      send<TreeNode>("doc_create", { parentId, title }),
+    search: (query: string, limit = 50) =>
+      send<SearchHit[]>("search", { query, limit }),
+    indexRebuild: () => send<Rebuilt>("index_rebuild"),
     logFrontend: (level: "error" | "warn" | "info", message: string) =>
       send<void>("log_frontend", { level, message }),
   };
