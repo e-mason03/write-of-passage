@@ -1,0 +1,6 @@
+# Docs are hand-formatted; tables and wrapping are deliberate.
+*.md
+pnpm-lock.yaml
+dist/
+src-tauri/target/
+src-tauri/gen/
