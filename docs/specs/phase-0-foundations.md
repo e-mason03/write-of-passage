@@ -155,7 +155,11 @@ Settings are stored at `$XDG_CONFIG_HOME/write-of-passage/settings.json` (by def
 
 - **The "search" for a derived color:** step the OKLCH lightness up or down by 0.01 until the target contrast is reached, and fail if it never is. This makes the derived tints repeatable and testable.
 - **Applying the theme:** tokens go on `:root` as CSS custom properties. The variant can change at runtime without a reload.
-- **System variant:** follows `prefers-color-scheme`. WebKitGTK reports GNOME and KDE dark-mode preferences through it; check this on all four test configurations.
+- **System variant:** follows Tauri's window theme (`getCurrentWindow().theme()` and `onThemeChanged`), not the `prefers-color-scheme` media query. WebKitGTK takes `prefers-color-scheme` from GTK 3's dark-theme setting, not from the desktop's dark style, so the media query alone reports light on a dark GNOME desktop.
+  - tao 0.37.3 and later reads the desktop's colour scheme from the XDG desktop portal (`org.freedesktop.appearance` `color-scheme`) and sends a theme-changed event to each window when it changes. This needs tao's `dbus` feature, which Tauri turns on by default. So the app requires `tauri` 2.12.7 or later with tao 0.37.3 or later in `Cargo.lock`, and keeps Tauri's default features.
+  - The app never calls `set_theme(Some(..))` on the window. A desktop change would override it anyway (tao #1382, still open), and the explicit dark and light variants are applied only through the CSS tokens.
+  - The portal read blocks the main thread for up to 5 seconds if the portal is slow, so the theme is read once at startup and then followed through events.
+  - Upstream only tested this on GNOME with Wayland. KDE and X11 are covered by the manual test in §9, step 4.
 - **Palettes 4–6** always use the dark variant, even when the user chooses light. The Appearance screen explains why.
 
 ### 7.3 Contrast test (fails the build)
@@ -198,7 +202,7 @@ The workflow is `.github/workflows/ci.yml`. It runs on every push and on pull re
 - The **e2e smoke test** checks four things: the app starts, the first-run picker appears, a library is created in a temporary folder, and switching the palette changes `--wop-bg`.
 - CI can't test GNOME or KDE themselves; those are covered by the manual check in §9.
 - `lint` and `test` need the system packages because `clippy` and `cargo test` compile the Tauri crate. Both e2e jobs depend on `build` (`needs: build`) and download its artifacts.
-- **Fedora WebDriver risk:** Fedora doesn't package a WebDriver for the 4.1 API. `webkitgtk6.0` comes from the same WebKit source and version, so its driver will probably work with the 4.1 app, but this hasn't been confirmed. Check it in the first week of the phase. If it doesn't work, build `WebKitWebDriver` from Fedora's `webkitgtk` source in the CI image, or make `e2e-fedora` a non-blocking job and rely on the §9 manual test for Fedora.
+- **Fedora WebDriver risk:** Fedora doesn't package a WebDriver for the 4.1 API. `webkitgtk6.0` is built from the same source package at the same version as `webkit2gtk4.1` (2.54.1-2.fc45), so its driver will probably work with the 4.1 app, but no one has reported trying it. Check it in the first week of the phase: a `fedora:45` container with `webkit2gtk4.1`, `webkitgtk6.0` and `tauri-driver`, running the built app under Xvfb. If it doesn't work, build `WebKitWebDriver` from Fedora's `webkitgtk` source in the CI image, or make `e2e-fedora` a non-blocking job and rely on the §9 manual test for Fedora.
 
 > **Packaging note:** CI builds all three v1 formats from plan §2 (AppImage, `.deb` and `.rpm`) from the first phase, so packaging problems show up early. Tauri builds the `.rpm` with no extra work.
 

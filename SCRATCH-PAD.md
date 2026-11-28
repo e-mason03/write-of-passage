@@ -38,6 +38,7 @@ A running log of important project discoveries, improvements, and ideas.
 - **Tauri's updater supports AppImage, `.deb` and `.rpm` on Linux** (`.deb` since `tauri-plugin-updater` 2.1.0; all Linux formats in later versions; checked November 2026 against 2.10.1). Installing a `.deb` or `.rpm` update shows a `pkexec` password prompt.
 - **inotify has a per-user watch limit** (`fs.inotify.max_user_watches`). Very large libraries need the polling fallback in [Phase 1 §7.6](docs/specs/phase-1-storage.md).
 - **Tauri system package names (checked November 2026).** The Tauri prerequisites lists are correct for Ubuntu 26.04 and Fedora 45. On Ubuntu 26.04, the WebDriver package is now `webkitgtk-webdriver`, not `webkit2gtk-driver`, which no longer exists. On Fedora 45, `WebKitWebDriver` ships only in `webkitgtk6.0`; neither `webkit2gtk4.1` nor `webkit2gtk4.1-devel` includes it. `libxdo-devel` comes from the `xdotool` source package. GitHub's `ubuntu-26.04` runner label is generally available.
+- **WebKitGTK's `prefers-color-scheme` doesn't follow GNOME's dark style.** It reads GTK 3's `gtk-application-prefer-dark-theme`, so a Tauri app reported light on a dark desktop. tao 0.37.3 (18 November 2026) fixes `set_theme(None)` by reading the XDG portal's `color-scheme` (with the `dbus` feature, on by default in `tauri`), and sends theme-changed events to each window. `tauri` 2.12.7 depends on tao `^0.37.0`. An explicit `set_theme(Some(..))` is still overridden by desktop changes (tao #1382, open). The app follows Tauri's window theme instead of the media query ([Phase 0 §7.2](docs/specs/phase-0-foundations.md)).
 - **Reverse-DNS app IDs replace hyphens with underscores by convention** (the freedesktop and Flathub guidance), so `e-mason03` becomes `e_mason03`.
 - **`.gitignore` ignores `.wop/` folders anywhere** (`**/.wop/`), so a stray library inside the repo never leaks its search index, version history or logs. Its `.md` files would still be tracked.
 - **`.gitignore` can't recognise a library by its contents,** so a library created in an uncovered folder inside the repo would be tracked.
@@ -54,8 +55,8 @@ A running log of important project discoveries, improvements, and ideas.
 None of these block Phase 0. Each one needs checking against current documentation or real testing before the phase that depends on it.
 
 **Phase 0**
-- Whether Fedora's `WebKitWebDriver` (shipped only in `webkitgtk6.0`) can drive a Tauri app built on webkit2gtk-4.1. Check this in the first week of Phase 0. The fallbacks are in [Phase 0 §8](docs/specs/phase-0-foundations.md).
-- Whether WebKitGTK's `prefers-color-scheme` follows the GNOME and KDE dark-mode settings.
+- Whether Fedora's `WebKitWebDriver` (shipped only in `webkitgtk6.0`) can drive a Tauri app built on webkit2gtk-4.1. Researched November 2026: nobody has reported trying it. WebdriverIO only checked which package ships the binary. Both packages come from the same source at the same version, so it will probably work. Test it as described in [Phase 0 §8](docs/specs/phase-0-foundations.md).
+- Whether the window theme follows the KDE and X11 dark-mode settings. Upstream only tested GNOME with Wayland. Covered by the Phase 0 §9 manual test, step 4.
 
 **Phase 1**
 - Whether the pulldown-cmark post-pass for size spans holds up, or a hand-written inline parser is needed. Decide by week 2 of the phase.
