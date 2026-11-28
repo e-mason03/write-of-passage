@@ -30,15 +30,19 @@
 ### 2.1 Storage
 
 - Snapshots are stored at `.wop/history/<doc-id>/<UTC-timestamp>.md.zst`: the canonical Markdown of that version, compressed with zstd level 3.
-- An index table in SQLite (rebuildable by listing the folder):
+- Each snapshot has a **sidecar** `<UTC-timestamp>.json` next to it: `{ "reason": "manual", "name": "Before the big cut", "word_count": 1834 }`. It's written with the safe-write routine straight after the snapshot. Retention deletes both files together.
+- An index table in SQLite, rebuilt from the snapshot files and their sidecars, so deleting the index loses nothing:
 
   ```sql
   CREATE TABLE history (
     doc_id TEXT NOT NULL, taken_at TEXT NOT NULL, reason TEXT NOT NULL,
+    name TEXT,                                   -- manual snapshots only
     word_count INTEGER NOT NULL, size_bytes INTEGER NOT NULL,
     PRIMARY KEY (doc_id, taken_at)
   );
   ```
+
+- A snapshot without a sidecar (a crash between the two writes) is indexed as `interval`, with its word count computed from the file.
 
 - `reason` is one of `interval`, `close`, `before-restore`, `before-reload`, `before-overwrite` or `manual`.
 
@@ -68,7 +72,7 @@ The retention rule runs after each new snapshot and on startup:
 - **The list** is grouped by day. Each entry shows the time, the reason (as an icon), the word count and the change since the previous entry (+120 / −35), and the name if it has one.
 - **Selecting an entry** shows a read-only rendered preview. A "Show changes" toggle switches to a word-level diff against the current version, with insertions and deletions highlighted.
 - **Actions:**
-  - **Restore this version:** takes a `before-restore` snapshot, then replaces the editor content. This counts as an edit, so undo works.
+  - **Restore this version:** takes a `before-restore` snapshot, then replaces the editor content. This counts as an edit, so undo works and the change counts toward goals (Phase 4 §2.2).
   - **Copy text.**
   - **Restore as new document:** created next to the original as "Title (version 2026-11-20 14:05)".
 
@@ -85,6 +89,7 @@ The configuration is in `settings.json`:
   "hourly": true,
   "daily_at": "03:00",          // local time; also runs at first launch after that time
   "encrypt": false,
+  "recipient": null,            // age public key (age1…) once encryption is on, §8
   "systemd_timer": false
 }
 ```
@@ -102,7 +107,7 @@ The configuration is in `settings.json`:
     manifest.json
   2026-11-28T09-00-00Z_daily/
     …
-  state.json                 ← last success times, last verify, version
+  state.json                 ← last success times, last fingerprint (§3.3), last verify, version
 ```
 
 **`manifest.json`:**
@@ -128,7 +133,8 @@ The configuration is in `settings.json`:
 
 ### 3.3 Scheduler
 
-- A Tokio task in the backend wakes every minute and checks `state.json`. It runs the hourly backup if 60 minutes or more have passed since the last success and the library changed since then (judged by the index's latest `mtime_ns`). It runs the daily backup at or after `daily_at` if none has run today.
+- A Tokio task in the backend wakes every minute and checks `state.json`. It runs the hourly backup if 60 minutes or more have passed since the last success and the library changed since then.
+- **Change detection:** a fingerprint (a BLAKE3 hash of the sorted list of every file's path, size and `mtime_ns`) is compared with the one recorded in `state.json` for the last snapshot. This catches edits, deletions and renames. The fingerprint comes from walking the library, not from the index, so it also works in headless mode when the index is out of date. It runs the daily backup at or after `daily_at` if none has run today.
 - **Catch-up:** on launch, any missed daily backup runs after a 2-minute delay, so it doesn't compete with startup work.
 - **One backup at a time:** an advisory lock (`flock` on `<location>/wop-backup-<id>/.lock`, plus `.wop/backup.lock` in the library) stops the app and the systemd timer from running at the same time.
 - **Low priority:** the backup runs on a low-priority thread. File copies yield between files, so typing is never affected.
@@ -177,7 +183,7 @@ The restore screen is Settings → Backups → "Restore…".
 
 | Mode | Behaviour |
 |---|---|
-| **Single document** | Pick from the snapshot's tree. Choose "Restore as copy" (the default), which is created next to the current document or in its original folder, or "Replace current", which takes a `before-restore` history snapshot first. |
+| **Single document** | Pick from the snapshot's tree. Choose "Restore as copy" (the default), which is created next to the current document or in its original folder, or "Replace current", which takes a `before-restore` history snapshot first. Replacing counts as an edit toward goals; a copy doesn't (Phase 4 §2.2). |
 | **Single project** | Restore as a copy ("Essays (restored 2026-11-20)") or replace. Replacing moves the current project to Trash first. |
 | **Whole library** | Always takes a fresh full backup of the current state first (labelled `pre-restore`, exempt from rotation for 30 days). Then the library contents are replaced. Then the index is rebuilt (Phase 1 §7.5) and the app reloads. |
 
@@ -187,6 +193,8 @@ The restore screen is Settings → Backups → "Restore…".
 ## 6. Closed-app backups (systemd user timer)
 
 - **Headless mode** in the same binary: `write-of-passage --backup-now [--kind hourly|daily] --headless`. It runs the backup and verification without opening a window and exits with 0 on success or a non-zero code otherwise.
+  - The flag is handled at the very start of `main`, before the Tauri builder and `tauri-plugin-single-instance` are set up. Otherwise the plugin would hand the launch to a running app and exit. So the headless backup runs whether or not the app is open.
+  - It walks the library files directly rather than trusting the index, and doesn't take the app's library lock (Phase 4 §7). The backup lock (§3.3) prevents overlapping runs.
 - **Enabling** the setting writes two files:
   - `~/.config/systemd/user/write-of-passage-backup.service`, with `Type=oneshot`, `ExecStart=<absolute path to binary> --backup-now --headless` and `Nice=10`.
   - `~/.config/systemd/user/write-of-passage-backup.timer`, with `OnCalendar=hourly`, `Persistent=true` and `RandomizedDelaySec=120`.
@@ -204,9 +212,10 @@ The restore screen is Settings → Backups → "Restore…".
 
 ## 8. Encrypted backups (optional)
 
-- **Turning it on** generates an `age` X25519 identity. It's stored in the secrets module and shown once as a **recovery key**, which the user must confirm having saved: "Without this key your encrypted backups can't be read, even by you."
+- **Turning it on** generates an `age` X25519 identity. Its public recipient (`age1…`) is stored in plain text as `backup.recipient` in settings, so encrypting never needs the secret store, and headless runs work without unlocking the keyring or the passphrase file. The identity itself is stored in the secrets module and shown once as a **recovery key**, which the user must confirm having saved: "Without this key your encrypted backups can't be read, even by you."
 - **Encrypted snapshots** are single archives, `<timestamp>_<kind>.tar.zst.age`, with `manifest.json` inside and a plain-text `<timestamp>_<kind>.manifest.sha256` next to them for verification.
 - **Hard-link incrementals don't apply** to encrypted backups, so every run is a full archive. The default retention drops to 24 hourly, 7 daily, 4 weekly and 6 monthly, and the settings screen shows the expected disk use.
+- **Verification:** a headless run checks only the archive against its plain-text `.manifest.sha256`. The full check (decrypt, check every file, `integrity_check`) runs the next time the app is open and the identity is available.
 - **Restore** asks for the recovery key if the identity isn't in the keychain, for example on a new machine.
 
 ## 9. Git mode (stretch goal)
@@ -230,7 +239,10 @@ The restore screen is Settings → Backups → "Restore…".
 
 ## 11. Acceptance criteria (plan §6: "a simulated crash or deleted file can be recovered")
 
-- [ ] Killing the app with `kill -9` while typing loses at most the last 2 seconds (Phase 2), and version history has the last 10-minute snapshot.
+- [ ] Killing the app with `kill -9` while typing loses at most the last 10 seconds (Phase 2), and version history has the last 10-minute snapshot.
+- [ ] Deleting `.wop/index.sqlite` keeps every history entry, including snapshot names and reasons (rebuilt from the sidecars).
+- [ ] Deleting a file outside the app, with no other change, triggers the next hourly backup (fingerprint check), including in headless mode.
+- [ ] A headless backup runs while the app is open.
 - [ ] A document deleted outside the app (with `rm`) can be restored from the latest hourly backup through the UI, with its id and history.
 - [ ] A whole library deleted with `rm -rf` can be restored from a backup to the state of the last hourly backup.
 - [ ] With the drive unplugged for 25 hours (simulated), the overdue warning appears and fallback snapshots are written.

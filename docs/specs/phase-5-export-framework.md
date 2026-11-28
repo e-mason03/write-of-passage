@@ -61,7 +61,7 @@ CompileRequest {
 
 | Converter | Output |
 |---|---|
-| `to_html(doc, opts)` | Semantic HTML fragment: `<h1>`–`<h3>` (shifted down one level if `opts.title_as_h1`), `<p>`, `<strong>`, `<em>`, `<br>`, and `<blockquote>` (wrapped in `<figure>` with `<figcaption>` when there's an attribution). Lists become `<ul>` or `<ol>` (with `start` when it isn't 1) and `<li>`, nested inside the parent `<li>`. Links become `<a href="…">` (§3.1). Footnote references become `<sup id="fnref-n"><a href="#fn-n">n</a></sup>`, and the notes become `<section class="footnotes"><ol><li id="fn-n">… <a href="#fnref-n">↩</a></li></ol></section>`. Raw blocks become `<p>` with their text escaped. |
+| `to_html(doc, opts)` | Semantic HTML fragment: `<h1>`–`<h3>` (shifted down one level if `opts.title_as_h1`, with H3 staying H3, so nothing past `<h3>` is ever produced), `<p>`, `<strong>`, `<em>`, `<br>`, and `<blockquote>` (wrapped in `<figure>` with `<figcaption>` when there's an attribution). Lists become `<ul>` or `<ol>` (with `start` when it isn't 1) and `<li>`, nested inside the parent `<li>`. Links become `<a href="…">` (§3.1). Footnote references become `<sup id="fnref-n"><a href="#fn-n">n</a></sup>`, and the notes become `<section class="footnotes"><ol><li id="fn-n">… <a href="#fnref-n">↩</a></li></ol></section>`. Raw blocks become `<p>` with their text escaped. |
 | `to_markdown(doc, opts)` | Canonical Markdown (Phase 1 serializer), so links and lists come out in their canonical form. Options: `sizes: keep \| drop`, `footnotes: keep \| endnotes` |
 | `to_text(doc, opts)` | Plain text with blank lines between blocks. Footnotes become `[1]` with the notes listed at the end. Lists become lines starting with `• ` or `1. `, indented 2 spaces per level. Links become `text (https://…)`, or just the URL when the text is the URL; `opts.links: inline \| drop` can leave URLs out. |
 
@@ -70,14 +70,23 @@ CompileRequest {
   - `inline` produces `<span style="font-size:1.25em">`.
   - `drop` removes the size.
   - Each target preset chooses a default. Dropping sizes always adds a preview warning (plan §3.4).
-- **HTML escaping and sanitizing:** all text is escaped. The output only ever contains the tags listed above. A test runs every golden output through `ammonia` with that whitelist and asserts that nothing changes. The whitelist allows `href` only on `<a>`, `start` only on `<ol>`, and only the `http`, `https` and `mailto` URL schemes (plus `#fn-…` and `#fnref-…` fragments for footnotes).
+- **HTML escaping and sanitizing:** all text is escaped. The output only ever contains the tags above: `h1`–`h3`, `p`, `strong`, `em`, `br`, `blockquote`, `figure`, `figcaption`, `ul`, `ol`, `li`, `a`, `sup`, `section`, `span` and `hr`. A test runs every golden output through `ammonia` with exactly this whitelist and asserts that nothing changes. The allowed attributes are:
+  - `href` on `<a>`, with only the `http`, `https` and `mailto` schemes, plus `#fn-…` and `#fnref-…` fragments for footnotes. Also `rel` and `target`, only with the preset's `html_options` values (§3.1).
+  - `start` on `<ol>`.
+  - `id` on `<sup>` and `<li>`, only of the form `fnref-n` and `fn-n`.
+  - `class` on `<section>` (`footnotes`), `<hr>` (`wop-page-break`) and `<span>` (`wop-size-sm`, `wop-size-lg`, `wop-size-xl`).
+  - `style` on `<span>`, only `font-size:0.85em`, `font-size:1.25em` or `font-size:1.6em` (checked with an attribute filter).
 
 ### 3.1 Links in HTML
 
 - `href` values are written with HTML attribute escaping (`&`, `"`, `<`, `>`). They've already passed the Phase 1 §4.4 check when the document was parsed, and the converter checks the scheme again before writing, so nothing else can get through even if the AST came from somewhere else.
 - No `target` or `rel` attributes are added by default. Blog platforms apply their own link policies. Each target preset can set `html_options.link_rel` (for example `"noopener"`) and `html_options.link_target` (`"_blank"`) if the user wants them.
 - Links in footnotes are kept. Links in Raw blocks aren't: Raw text is escaped as plain text, as before.
-- The preview iframe has no scripts and no same-origin access, and clicking a link in it opens the system browser through the opener plugin instead of navigating the iframe (a `click` handler on the parent frame catches it; the sandbox blocks navigation of the iframe itself).
+- **Links in the preview:** the iframe uses `sandbox="allow-scripts"` and never `allow-same-origin`, so its content is cross-origin to the app and the parent can't reach into it.
+  - The converted HTML never contains scripts (the whitelist above). The only script is a small one the app injects, which calls `preventDefault()` on link clicks and sends `postMessage({ href })` to the parent.
+  - The parent accepts messages only from the preview frame, checks the scheme again and opens the link with the opener plugin.
+  - A CSP in the `srcdoc` allows only that script (by nonce) and the chosen stylesheet.
+  - As a second guard, the preview has `<base target="_blank">` and no `allow-popups`, so a click that gets past the script can't navigate the iframe or open a window. The Tauri navigation guard (Phase 2 §2.4) still blocks top-level navigation.
 
 ## 4. Target interface
 
@@ -181,7 +190,7 @@ Opened from a tree node's context menu (Export…) or the document menu (Ctrl+Sh
 
 - **The left column** has the include tree (only shown for folders and projects), the compile options, the target and per-export overrides (status, slug, excerpt, tags). The settings used for each source node are remembered for next time.
 - **Rendered preview:**
-  - Shown in an `<iframe sandbox>` (no scripts, no same-origin) with `srcdoc`.
+  - Shown in an `<iframe sandbox="allow-scripts">` (only the injected link handler, §3.1; no same-origin) with `srcdoc`.
   - Styled with a neutral "blog" stylesheet chosen by `PreviewStyle`: serif article, sans article, or the target's own stylesheet URL if the user provided one. A stylesheet URL is the only network fetch in the preview, and only when the user has set one.
   - Updates 300 ms after any option changes.
 - **The Request tab** shows the `RequestPlan`: method, URL, headers (`Authorization: ••••••`) and the pretty-printed body.
@@ -224,7 +233,7 @@ Opened from a tree node's context menu (Export…) or the document menu (Ctrl+Sh
 ## 10. Testing
 
 - **Compiler:** golden tests for ordering, exclusions, every `doc_titles` and separator option, footnote renumbering across documents, and raw-block warnings.
-- **Converters:** golden HTML, Markdown and text for every AST feature, including nested lists of mixed kinds, a numbered list with `start` 7, links with marks, links with `&` and quotes in the URL, and links inside footnotes and list items. A test confirms that a `javascript:` URL inserted directly into an AST (bypassing the parser) is refused by `to_html`. HTML output must survive the `ammonia` whitelist unchanged. Property test: `to_markdown` with sizes and footnotes kept gives the same result as the Phase 1 serializer.
+- **Converters:** golden HTML, Markdown and text for every AST feature, including nested lists of mixed kinds, a numbered list with `start` 7, links with marks, links with `&` and quotes in the URL, and links inside footnotes and list items. A test confirms that a `javascript:` URL inserted directly into an AST (bypassing the parser) is refused by `to_html`. HTML output must survive the `ammonia` whitelist unchanged, including page breaks, sizes as classes and as inline styles, footnotes, and `title_as_h1` with H3 headings (which stay `<h3>`). A preview test clicks a link and checks that the opener is called and the iframe doesn't navigate. Property test: `to_markdown` with sizes and footnotes kept gives the same result as the Phase 1 serializer.
 - **Templating:** strict undefined variables, JSON validation, and that the `|json` filter escapes correctly (quotes, newlines, `</script>`).
 - **Targets:** `wiremock` servers for each preset check the exact requests (method, path, headers including the Ghost JWT claims, body), the response URL extraction, and the 401, 404, 500, timeout and dropped-connection paths, including the "unknown outcome" state.
 - **Real-service integration:** a CI job (manual or nightly, using repository secrets) publishes a draft to a throwaway WordPress instance and a throwaway Ghost instance running in Docker (official images), then deletes the drafts.

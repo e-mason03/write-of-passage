@@ -129,7 +129,7 @@ The Publish button is replaced by a three-step panel:
 
 ### 3.4 Card renderer (Rust)
 
-- Lives in `src-tauri/src/publish/instagram/render.rs`. It uses `cosmic-text` for shaping, line breaking and font fallback, with the bundled fonts, and `tiny-skia` for drawing. The `image` crate encodes JPEG at quality 90, in sRGB, under 8 MB.
+- Lives in `src-tauri/src/publish/instagram/render.rs`. It uses `cosmic-text` for shaping, line breaking and font fallback, with the bundled TTF fonts (Phase 0 §7.4), and `tiny-skia` for drawing. The `image` crate encodes JPEG at quality 90, in sRGB, under 8 MB.
 - **Why Rust and not the webview:** identical output every time, no tainted-canvas or `foreignObject` problems in WebKitGTK, and testable with golden images.
 - **The same layout engine** produces the low-resolution thumbnails, scaled to 0.25, for the editor.
 - **Budget:** under 150 ms per card at full resolution, and under 300 ms for a full set of thumbnails.

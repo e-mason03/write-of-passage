@@ -128,14 +128,14 @@ Only these extensions are registered. Anything not registered can't be pasted or
 
 The status bar shows: words · characters · pages · save state.
 
-- **Pages** = words ÷ `words_per_page`. A new setting, `editor.words_per_page`, defaults to 250 and is shown to one decimal place.
+- **Pages** = words ÷ `words_per_page`. A new setting, `editor.words_per_page`, defaults to 250 and is shown to one decimal place. Page goals (Phase 4) use the same setting.
 - **Words** are counted live with the shared rule from Phase 1 §8, recomputed 300 ms after typing stops. When a selection exists, the bar shows "123 of 4,560 words".
 - **Save state** is one of: "Saved", "Saving…", "Unsaved changes" or "Couldn't save — retrying". Clicking the last one shows the error.
 
 ### 2.6 Autosave and conflicts
 
-- **When it saves:** 2 seconds after the last change, when the window loses focus, when switching documents, and on quit. Quitting waits for the save, up to 5 seconds, then shows a dialog.
-- **How it saves:** the editor sends the AST and the `base_hash` from the last load or save to `doc_save` (Phase 1 §9).
+- **When it saves:** 2 seconds after the last change, and at most every 10 seconds while typing continues without a pause. Also when the window loses focus, when switching documents, and on quit. In every case it saves only if the document is dirty (Phase 1 §5.3). Quitting waits for the save, up to 5 seconds, then shows a dialog.
+- **How it saves:** the editor sends the AST, the `base_hash` from the last load or save, and the dirty flag to `doc_save` (Phase 1 §9).
 - **Failed saves:** retried with backoff at 2, 4, 8 and then every 30 seconds. The editor content is also mirrored to `$XDG_STATE_HOME/write-of-passage/unsaved/<id>.json` after each failure, so a crash during an outage loses nothing. On launch, any mirror files are offered for recovery.
 - **Change on disk (`doc://changed-on-disk`):**
   - With no unsaved edits, the app reloads silently and keeps the cursor as close as possible (same block index and offset).
@@ -230,6 +230,7 @@ Each operation is a backend command that updates the files first, then the index
   - Every schema node and mark ⇄ AST mapping, including unknown content dropped on paste.
   - Smart-quote input rules (opening and closing, apostrophes in contractions, quotes after an em dash).
   - Footnote numbering and delete behaviour.
+  - Autosave timing: the 2-second pause, the 10-second maximum during continuous typing, and no save when the document isn't dirty.
   - Link validation against the shared `urls.json` fixtures, the `https://` and `mailto:` completion, automatic linking (and its undo), and pasting a URL over a selection.
   - List keyboard behaviour: Tab and Shift+Tab, the 4-level limit, Enter on an empty item, Backspace at the start of an item, and merging adjacent same-kind lists.
   - Paste of nested lists deeper than 4 levels and of multi-paragraph items.
@@ -251,7 +252,7 @@ Each operation is a backend command that updates the files first, then the index
 - [ ] Every element in plan §3.1 can be created from both the keyboard and the mouse, and survives a save and reload unchanged.
 - [ ] Pasting from a web page or LibreOffice keeps only supported formatting, including allowed links and lists up to 4 levels.
 - [ ] Links open only in the system browser or mail client, never inside the app.
-- [ ] Autosave never loses more than the last 2 seconds of typing, even if the app is killed (checked with `kill -9` in e2e).
+- [ ] Autosave never loses more than the last 10 seconds of typing, even if the app is killed during continuous typing (checked with `kill -9` in e2e).
 - [ ] Changes made outside the app are always noticed, and the conflict prompt covers both choices.
 - [ ] All tree operations work by drag-and-drop, the context menu and the keyboard, and the file system always matches the tree.
 - [ ] Trash restore works, and purge happens after 30 days (tested with an injected clock).

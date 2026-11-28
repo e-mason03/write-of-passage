@@ -20,9 +20,9 @@ This plan covers the proposed stack, the four required features, how documents a
 | Layer | Choice | Why |
 |---|---|---|
 | App shell | **Tauri 2** (Rust backend + webview) | Small binaries (~10 MB vs ~100 MB for Electron) and native file system access. Uses WebKitGTK on Linux. The same code base builds for macOS and Windows in v2. |
-| UI | **TypeScript + React** (or Svelte) | Large ecosystem; the editor libraries below are built for it |
+| UI | **TypeScript + React** | Large ecosystem; the editor libraries below are built for it |
 | Editor | **TipTap** (on ProseMirror) | Lets us whitelist exactly which formatting exists; footnotes, headings and blockquotes are available as extensions |
-| Index / metadata | **SQLite** (via `rusqlite` or `tauri-plugin-sql`) | Fast queries for goals, stats and search; safe online backups |
+| Index / metadata | **SQLite** (via `rusqlite`) | Fast queries for goals, stats and search; safe online backups |
 | Secrets | Linux Secret Service (GNOME Keyring / KWallet) via the `keyring` crate | API keys for publishing targets never sit in plain text. If no Secret Service is running (e.g. a bare window manager), fall back to a passphrase-encrypted file. |
 | Packaging | AppImage, `.deb` (Ubuntu) and `.rpm` (Fedora) for v1; Flatpak afterwards | Native packages for both supported distributions, plus one file that runs anywhere |
 | Tests | Vitest (UI), `cargo test` (backend), WebdriverIO with `tauri-driver` (end-to-end on Linux) | |
@@ -95,9 +95,9 @@ Example goal: *"2,000 words per week in 'Essays'"* or *"4 publications per month
 
 How each metric is measured:
 
-- **Words:** every save records a word-count delta per document per day in a `daily_stats` table. The user chooses whether goals count **net** words (deletions subtract) or **gross** words (only additions count). The default is net.
+- **Words:** every save records the words added and removed in the device's event log, which is summed per document per day into a `daily_stats` table. The user chooses whether goals count **net** words (deletions subtract) or **gross** words (only additions count). The default is net.
 - **Pages:** the word count divided by a configurable words-per-page value (default 250, standard manuscript format). This stays stable across fonts and window sizes, unlike pages measured from the layout.
-- **Publications:** a successful export (§3.4) creates a publication record. Scheduled or failed attempts do not count.
+- **Publications:** a successful export (§3.4) creates a publication record. Drafts count only if the user turns that on, and publications made outside the app can be recorded by hand. Failed attempts do not count.
 
 What the panel shows:
 
@@ -161,7 +161,7 @@ The app ships with nine black-and-purple palettes as built-in themes, chosen in 
 - **Accent on primary is very readable:** 10:1 to 21:1 for every palette except 5 (6.7:1, still above the 4.5:1 minimum for text).
 - **Purple on the dark background is too faint for text** (1.7:1 to 3.3:1). In the dark variant, purple is therefore only ever a *fill*, with accent-colored text on top. Light accent text on the purple fills measures 4.6:1 to 8.5:1, except palette 5, whose orange on purple is 2.9:1. Palette 5 therefore uses white text on its purple fills.
 - **Where dark mode needs a purple line or text** (links, focus rings, the footnote marker), the theme derives a lighter tint of the secondary color and checks that it reaches 4.5:1.
-- **In the light variant, purple works directly as text** (4.6:1 to 7.9:1 on the light backgrounds).
+- **In the light variant, purple is readable as text on the page background** (4.6:1 to 7.9:1), but palette 3 drops below 4.5:1 on its slightly darker raised surfaces. So, as in dark mode, link and focus colors are derived: the secondary is darkened until it reaches 4.5:1 on the darkest surface.
 - **Palettes 4–6 have a gold, orange or pale yellow accent,** which is tiring as body text for long sessions. Those themes use a derived neutral off-white for body text and keep the accent for highlights. This is also why they have no light variant.
 - **Raised surfaces** such as the sidebar and dialogs are derived by lightening the primary color slightly (about 4–6%), so the palette stays three colors.
 
@@ -185,7 +185,10 @@ The app ships with nine black-and-purple palettes as built-in themes, chosen in 
       Untitled.md
   Novel/ …
   .wop/
-    index.sqlite                   ← tree cache, daily_stats, goals, publish log, search index (FTS5)
+    library.json                   ← library marker
+    index.sqlite                   ← cache: tree, search index (FTS5), and daily_stats, goals and publications rebuilt from log/
+    log/<device-id>.jsonl          ← per-device event log: writing activity, goals, publications
+    history/                       ← per-document version history
     trash/
 ```
 
@@ -242,7 +245,7 @@ The folder layout is the same as Option A, but each document is a `.wop.json` fi
 
 - Every document and folder has a stable UUID, and nothing refers to documents by path.
 - `.wop/index.sqlite` is a cache that can always be rebuilt from the files, so it never needs to be synced.
-- Goal and publication records that must sync are also written to small append-only files in the library (e.g. `.wop/log/<device-id>.jsonl`), one per device, so two devices never write to the same file.
+- Writing activity, goal definitions and publication records are written only to small append-only files in the library (`.wop/log/<device-id>.jsonl`), one per device, so two devices never write to the same file. The SQLite tables built from them are caches.
 - Each file records which device last wrote it, so conflicts can be detected later.
 
 ## 5. Saving, history and periodic backups
@@ -323,7 +326,7 @@ write-of-passage/
 | Risk | Mitigation |
 |---|---|
 | Substack has no official API | Copy/paste flow is the main path. The unofficial integration is opt-in, labeled experimental, and isolated in one module. |
-| Instagram is image-first and needs public image URLs plus a Meta app review | Treat it as an "excerpt / quote card" target. Document the setup clearly. Support user-provided image hosting. |
+| Instagram is image-first, needs public image URLs, and needs a Meta app registered by the user | Treat it as an "excerpt / quote card" target. Document the setup clearly. Support user-provided image hosting. The user's own app in development mode can publish to their own account, so no Meta app review is needed (confirmed at the start of Phase 6). |
 | Markdown round-trip loses information | Serializer only allows the §3.1 formatting; canonical output; golden-file and property-based tests in Phase 1; unsupported Markdown is kept as raw text, never dropped |
 | Size spans look odd in other Markdown tools | Only four named sizes; headings remain the main way to make large text; the export pipeline always converts spans properly |
 | No Secret Service on some Linux desktops | Detect it at startup and fall back to a passphrase-encrypted credentials file |

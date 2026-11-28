@@ -193,7 +193,7 @@ The parser is built on `pulldown-cmark` with `ENABLE_FOOTNOTES` and `ENABLE_TASK
    - **Everything else makes the paragraph `Raw`:** `Reference`, `Collapsed` and `Shortcut` link types, any link with a title, an invalid `href`, an empty link, and any `Image` event.
    - **Gap check:** pulldown-cmark emits no event for link reference definitions (`[ref]: https://…`), so taking text only from block ranges would silently lose them. After mapping, every non-whitespace byte of the body must belong to some block's source range. Any byte that doesn't is kept, with the text around it, as a `Raw` block at its position. The same check also catches any other construct that produces no events.
 3. **Size spans:** pulldown-cmark doesn't know the `[…]{.size-x}` syntax. Without a matching link definition it emits plain text. A post-pass over each block's inline events looks for a `[` text event, then any inline events, then a text event starting with `]{.size-sm}`, `]{.size-lg}` or `]{.size-xl}` at the same nesting depth. It applies the size mark to the runs in between. Spans can't be nested, and an unmatched or invalid span makes the paragraph `Raw`.
-4. **Attribution:** in a quote, a last paragraph starting with `— ` (U+2014 then a space) becomes `attribution`.
+4. **Attribution:** in a quote, a last paragraph whose **source text** starts with `— ` (the U+2014 character itself, then a space) becomes `attribution`. The check is on the source, not the decoded text, so an escaped dash (§5.2 rule 3) stays an ordinary paragraph.
 5. **Marks:** nested emphasis and links are flattened into runs with mark sets. Adjacent runs with identical marks are merged.
 6. **Links that touch:** two links next to each other in the file with the same `href` (`[a](u)[b](u)`) become one link when parsed. This is the only way two links can merge, and the canonical output never writes links next to each other with the same `href`, so P1 still holds.
 7. **Lists:** `Start(List(first_number))` and `Start(Item)` events build `List` and `ListItem`, recording the nesting depth. pulldown-cmark wraps item content in `Paragraph` events only for loose lists, so the mapper accepts item content either with or without a single `Paragraph` wrapper. Any unsupported form in §4.5, or a `TaskListMarker` event, makes the whole top-level list `Raw`, captured from the outermost list's source range. Adjacent top-level lists of the same kind are then merged.
@@ -206,11 +206,13 @@ The parser is built on `pulldown-cmark` with `ENABLE_FOOTNOTES` and `ENABLE_TASK
    - If a link covers text with more than one size, it's written as one link per size segment, each inside its own size span. These are the only touching links with the same `href` the serializer ever writes, and step 6 of the parser merges them back into one link.
    - A footnote reference or hard break inside a link ends that link before it and starts a new one after it, with the same `href`. They aren't adjacent, so they stay separate, and the AST round-trips unchanged.
 2. **Whitespace at a mark boundary goes outside the mark.** For example, `**word **` is written as `**word** `. This avoids CommonMark flanking problems.
-3. **Escaping in text:** `\`, `*`, `_`, `` ` ``, `[`, `]` and `<` are always escaped with a backslash. These characters are escaped at the start of a line: `#`, `>`, `-`, `+`, `=`, `|`, `~`, and a digit run followed by `.` or `)`.
+3. **Escaping in text:** `\`, `*`, `_`, `` ` ``, `[`, `]`, `<` and `&` are always escaped with a backslash, so text such as `&copy;` is never read back as an entity. These characters are escaped at the start of a line: `#`, `>`, `-`, `+`, `=`, `|`, `~`, and a digit run followed by `.` or `)`.
+   - In a quote, a paragraph that isn't the attribution but starts with `— ` has its dash written as `&#x2014;`. A backslash can't escape it, because CommonMark escapes only ASCII punctuation.
 4. **Footnote numbering:** references are numbered `1..n` in order of first appearance. Definitions are written in the same order. Footnotes that are never referenced come after the referenced ones, in their existing order, and the editor flags them.
 5. **Link syntax:**
    - **Autolink form** `<…>` is used when the link's text is exactly its `href` (or, for `mailto:`, exactly the address after `mailto:`), the text has no bold or italic, and the `href` contains no space, `<` or `>`. Otherwise the inline form `[text](destination)` is used.
-   - **Destination:** written as it is when it has no spaces, no `<` or `>`, and balanced parentheses. Otherwise it's wrapped in angle brackets: `[text](<https://x.com/a b>)`. Any `\` in it is escaped.
+   - **Autolink form** also requires the `href` to contain no `&` or `\`, because autolinks can't escape them.
+   - **Destination:** written as it is when it has no spaces, no `<` or `>`, and balanced parentheses. Otherwise it's wrapped in angle brackets: `[text](<https://x.com/a b>)`. Any `\` or `&` in it is escaped with a backslash, and inside angle brackets `<` and `>` are escaped too.
    - **Link text** follows the normal escaping rules in rule 3.
 6. **Lists:**
    - **Markers:** bullets use `- `. Numbered items use `N. `, counting up from `start`.
@@ -218,18 +220,18 @@ The parser is built on `pulldown-cmark` with `ENABLE_FOOTNOTES` and `ENABLE_TASK
    - **Indentation:** nested lists, and the continuation line after a hard break, are indented to the parent item's text column, which depends on the width of its marker (`- ` is 2, `9. ` is 3, `10. ` is 4).
    - **Escaping:** the start of each item's text gets the same line-start escaping as rule 3. An item reading `- 2026. A year` therefore becomes `- 2026\. A year`.
    - **A list can't be written straight after another list of the same kind,** because they'd merge. The parser has already merged them (§5.1 step 7), and the editor merges them too (Phase 2).
-7. **Empty paragraphs** can't be represented in Markdown and are dropped. Runs of blank lines are reduced to one. Together with the list normalizations in §4.5, these are the only intended normalizations, and they're documented in the user guide.
+7. **Empty paragraphs** can't be represented in Markdown and are dropped. Runs of blank lines are reduced to one. **Leading and trailing whitespace** in a paragraph, heading, list item, footnote or attribution is trimmed, because CommonMark ignores it anyway. Together with the list normalizations in §4.5, these are the only intended normalizations, and they're documented in the user guide.
 
 ### 5.3 Round-trip guarantees (the tests enforce these)
 
 | Property | Meaning |
 |---|---|
 | **P1 (stable)** | `serialize(parse(serialize(doc))) == serialize(doc)` for every AST `doc` |
-| **P2 (faithful)** | `parse(serialize(doc)) ≅ doc`, where `≅` ignores the dropped empty paragraphs, footnote renumbering and merging of adjacent same-kind lists from §4.5 and §5.2 |
+| **P2 (faithful)** | `parse(serialize(doc)) ≅ doc`, where `≅` ignores the dropped empty paragraphs, trimmed leading and trailing whitespace, footnote renumbering and merging of adjacent same-kind lists from §4.5 and §5.2 |
 | **P3 (canonical files untouched)** | For a file `f` already in canonical form, `serialize(parse(f)) == f`, byte for byte |
 | **P4 (raw preserved)** | The source text of every `Raw` block appears unchanged in the output |
 
-The **no-op save rule** gives the plan's "byte-identical" guarantee even for non-canonical files written by other tools. If the document's AST hasn't changed since it was loaded, the app doesn't write the file at all. Files are only rewritten into canonical form when the user actually edits them.
+The **no-op save rule** gives the plan's "byte-identical" guarantee even for non-canonical files written by other tools. If the user hasn't edited the document since it was loaded, the app doesn't write the file at all. The editor tracks this with a **dirty flag**: any transaction that changes the document sets it, and a successful save clears it. `doc_save` receives the flag (§9). Files are only rewritten into canonical form when the user actually edits them.
 
 ## 6. Safe writes
 
@@ -242,7 +244,7 @@ The **no-op save rule** gives the plan's "byte-identical" guarantee even for non
 
 - On startup, leftover `.wop-tmp-*` files older than 1 minute are deleted.
 - The scanner and watcher ignore temporary files.
-- Every write to the library goes through this routine: documents, `.project.json`, `.folder.json`, settings and later the goals file.
+- Every write to the library goes through this routine: documents, `.project.json` and `.folder.json`. Settings use it too. The append-only event logs (Phase 4 §2.3) are appended and `fsync`ed instead.
 
 ## 7. Library structure and index
 
@@ -301,7 +303,7 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 ### 7.5 Scanning
 
 - **Fast scan, on startup:** walk the library. Files whose `(mtime_ns, size_bytes)` match the index are skipped. Changed files are re-hashed and, if the hash differs, re-parsed and re-indexed. The scan is incremental and runs in the background, so the window shows before it finishes.
-- **Full rebuild:** delete and rebuild the whole index. It runs automatically if the index is missing, corrupt (`PRAGMA quick_check` fails) or from a newer schema version, and on demand from Settings → Library → "Rebuild index".
+- **Full rebuild:** delete and rebuild the whole index. It runs automatically if the index is missing, corrupt (`PRAGMA quick_check` fails) or from a newer schema version, and on demand from Settings → Library → "Rebuild index". A rebuild also restores trash state by reading every `.wop/trash/*/trash.json` (Phase 2 §4.3).
 - **Budget:** a full rebuild of 2,000 documents (averaging 2,000 words) takes under 3 seconds on a mid-range laptop.
 
 ### 7.6 File watcher
@@ -327,14 +329,14 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 |---|---|---|---|
 | `library_tree` | — | `TreeNode[]` (nested) | Read from the index |
 | `doc_load` | `id` | `{ meta, ast, hash, word_count }` | `hash` is the content hash at load time |
-| `doc_save` | `id, meta, ast, base_hash` | `{ hash, word_count, written: bool }` | See below |
+| `doc_save` | `id, meta, ast, base_hash, dirty` | `{ hash, word_count, written: bool }` | See below |
 | `doc_create` | `parent_id, title` | `TreeNode` | Writes a new file with an id and defaults |
 | `search` | `query, limit` | `{ id, title, snippet }[]` | FTS5 `MATCH`, using `snippet()` |
 | `index_rebuild` | — | `{ documents, ms }` | |
 
 **What `doc_save` does:**
 
-1. Serialize the AST. If the result equals the current file bytes, return `written: false`.
+1. If `dirty` is false, return `written: false` without serializing. Otherwise serialize the AST, and if the result equals the current file bytes, also return `written: false`.
 2. If the current file hash differs from `base_hash`, fail with `doc-conflict` and include the disk version. Phase 2 shows the conflict prompt.
 3. Otherwise, do a safe write, update the index, set `last_device`, and call `on_document_saved(old_text, new_text)`. That hook does nothing until Phase 4.
 
@@ -348,19 +350,20 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 
 - **Golden files:** `tests/fixtures/markdown/`, at least 40 pairs of `input.md` and `expected.md` (the canonical output). They cover every element, every combination of marks, escaping edge cases, Unicode, every kind of `Raw` block, footnote renumbering, orphan footnotes, attributions and unknown front matter keys. Expected files are already canonical, so they also test property P3.
 - **Link golden files** (part of the 40+): inline links, autolinks, email autolinks, links combined with every other mark, a link spanning two sizes, links around a footnote reference, destinations with spaces, parentheses, query strings, fragments, Unicode and percent-encoding, and every form in the §4.4 table that must become `Raw`. Includes a file whose only content outside its paragraphs is a link reference definition, to prove the gap check keeps it.
+- **Escaping golden files** (part of the 40+): `&` in text and in destinations, entity-like text such as `&copy;`, `<` and `>` in destinations, quote paragraphs starting with `— ` that aren't attributions, and leading and trailing spaces.
 - **Link safety test:** no input, generated or hand-written, ever produces a link mark whose `href` scheme is anything other than `http`, `https` or `mailto`. Covers case and whitespace tricks such as `JaVaScRiPt:`, ` javascript:` and entity-encoded schemes.
 - **List golden files** (part of the 40+): bulleted and numbered lists, start numbers 0, 1, 7 and 10 (a marker width change), nesting to 4 levels with mixed kinds, every inline mark inside items, links and footnote references in items, hard breaks in items, item text that needs line-start escaping, and every normalization in §4.5 (the expected file shows the canonical result). Plus every form in the §4.5 `Raw` table, including task lists and a 5-level list.
 - **Property-based tests** (`proptest`): generate random ASTs (marks, sizes, links with random valid `href`s, lists up to 4 levels with random start numbers, hard breaks, footnotes, quotes, punctuation-heavy and Unicode text) and check P1, P2 and P4. Each run uses 10,000 cases in CI and 1,000,000 in a weekly scheduled job.
 - **Fuzzing** (`cargo-fuzz`): feed arbitrary bytes into `parse`. It must never panic, and P1 must hold for whatever it produces. Run for 10 minutes in the weekly job.
 - **Safe-write fault injection:** a test helper kills a child process at each step of `safe_write` (using `fail` crate failpoints). After a kill at any point, the target holds either the complete old content or the complete new content, never anything else.
 - **Watcher tests:** an external write, a delete, and a rename into and out of the library are each picked up within 1 second, and the app's own writes don't trigger events.
-- **Index tests:** after a rebuild, the result is identical to an incremental build of the same files. A corrupt index is rebuilt automatically.
+- **Index tests:** after a rebuild, the result is identical to an incremental build of the same files, including trash state. A corrupt index is rebuilt automatically.
 - **Frontend:** AST ⇄ ProseMirror mapping tests (the editor schema itself is in Phase 2; the mapping functions and their tests are written here).
 
 ## 11. Acceptance criteria
 
 - [ ] All golden-file tests pass, and properties P1–P4 hold over 10,000 generated documents in CI.
-- [ ] Loading and closing a non-canonical file without editing it never changes it (checked by hashing the file before and after).
+- [ ] Loading and closing a non-canonical file without editing it never changes it, including when the window loses focus or another document is opened (checked by hashing the file before and after).
 - [ ] Fault injection shows no torn or empty files.
 - [ ] Deleting `.wop/index.sqlite` and restarting rebuilds it with identical contents.
 - [ ] External edits show up in the index within 1 second.
@@ -388,4 +391,4 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 
 ## 13. Open questions
 
-None. Links (§4.4) and lists (§4.5) are now part of the formatting set.
+- Whether the pulldown-cmark post-pass for size spans (§5.1 step 3) holds up, or a hand-written inline parser is needed (§5.1 "Fallback"). Decide by week 2 of the phase.

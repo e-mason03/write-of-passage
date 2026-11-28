@@ -147,8 +147,8 @@ Settings are stored at `$XDG_CONFIG_HOME/write-of-passage/settings.json` (by def
 | `--wop-text-muted` | `--wop-text` mixed 35% toward bg, but only as far as still reaches 4.5:1 | the same rule |
 | `--wop-fill` | secondary | secondary |
 | `--wop-fill-text` | accent, or `#FFFFFF` if accent on secondary is below 4.5:1 (palette 5) | accent |
-| `--wop-link` | secondary lightened step by step in OKLCH until it reaches 4.5:1 on bg | secondary |
-| `--wop-focus` | the same as `--wop-link` | secondary |
+| `--wop-link` | secondary lightened step by step in OKLCH until it reaches 4.5:1 on `--wop-surface-2` | secondary darkened step by step in OKLCH until it reaches 4.5:1 on `--wop-surface-2` |
+| `--wop-focus` | the same as `--wop-link` | the same as `--wop-link` |
 | `--wop-highlight` | accent (4–6), otherwise `--wop-link` | secondary |
 | `--wop-border` | the text color mixed toward bg until the contrast is about 1.6:1 (decorative only) | the same rule |
 
@@ -170,6 +170,7 @@ Settings are stored at `$XDG_CONFIG_HOME/write-of-passage/settings.json` (by def
 | fill-text / fill | 4.5 |
 | link / bg | 4.5 |
 | link / surface | 4.5 |
+| link / surface-2 | 4.5 |
 | focus / bg | 3.0 |
 | highlight / bg | 3.0 |
 
@@ -177,8 +178,8 @@ Settings are stored at `$XDG_CONFIG_HOME/write-of-passage/settings.json` (by def
 
 ### 7.4 Fonts
 
-- Bundle Literata, Source Serif 4, Inter and JetBrains Mono as WOFF2 files (OFL 1.1). Each font's licence file ships next to it.
-- Only the needed weights are included: 400, 400 italic, 600, 700, and 700 italic for the text fonts.
+- Bundle Literata, Source Serif 4, Inter and JetBrains Mono as TTF files (OFL 1.1). Each font's licence file ships next to it. The same files serve the webview and the Phase 6 card renderer, which can't read WOFF2.
+- Only the needed weights are included: 400, 400 italic, 600, 600 italic, 700 and 700 italic for the text fonts. 600 italic is the default H3 style (Phase 2 §3).
 - Fonts are referenced with `@font-face` from app assets. Nothing is loaded from the network.
 
 ## 8. CI (GitHub Actions)
@@ -187,16 +188,17 @@ The workflow is `.github/workflows/ci.yml`. It runs on every push and on pull re
 
 | Job | Runner | Steps |
 |---|---|---|
-| `lint` | ubuntu-24.04 | `pnpm lint`, `prettier --check`, `cargo fmt --check`, `cargo clippy -D warnings` |
-| `test` | ubuntu-24.04 | `pnpm test` (Vitest), `cargo test` |
-| `build` | ubuntu-24.04 | Install the WebKitGTK 4.1 dev packages, run `pnpm tauri build` → AppImage, `.deb` and `.rpm`, and upload them as artifacts |
-| `e2e-ubuntu` | ubuntu-24.04 | Install `webkit2gtk-driver`, run the WebdriverIO smoke test under `xvfb-run` against the built binary |
-| `e2e-fedora` | ubuntu-24.04 with a `fedora:latest` container | Install the `.rpm` and `webkit2gtk4.1` driver packages, run the same smoke test under Xvfb |
+| `lint` | ubuntu-26.04 | `pnpm lint` (ESLint, Prettier check, `cargo fmt --check` and `cargo clippy -D warnings`) |
+| `test` | ubuntu-26.04 | `pnpm test` (Vitest and `cargo test`) |
+| `build` | ubuntu-26.04 | Install the Tauri system packages (the README's Ubuntu list, including `libwebkit2gtk-4.1-dev`), run `pnpm tauri build` → AppImage, `.deb` and `.rpm`, and upload them as artifacts |
+| `e2e-ubuntu` | ubuntu-26.04 | Install `webkitgtk-webdriver` (it provides `/usr/bin/WebKitWebDriver` and is built against `libwebkit2gtk-4.1-0`), run the WebdriverIO smoke test under `xvfb-run` against the built binary |
+| `e2e-fedora` | ubuntu-26.04 with a `fedora:latest` container | Install the `.rpm` and `webkitgtk6.0`, the only Fedora package that ships `WebKitWebDriver`. Run the same smoke test under Xvfb |
 
 - The **e2e smoke test** checks four things: the app starts, the first-run picker appears, a library is created in a temporary folder, and switching the palette changes `--wop-bg`.
 - CI can't test GNOME or KDE themselves; those are covered by the manual check in §9.
+- **Fedora WebDriver risk:** Fedora doesn't package a WebDriver for the 4.1 API. `webkitgtk6.0` comes from the same WebKit source and version, so its driver will probably work with the 4.1 app, but this hasn't been confirmed. Check it in the first week of the phase. If it doesn't work, build `WebKitWebDriver` from Fedora's `webkitgtk` source in the CI image, or make `e2e-fedora` a non-blocking job and rely on the §9 manual test for Fedora.
 
-> **Packaging note:** the plan's stack table listed AppImage and `.deb`. This spec adds `.rpm`, because Fedora is an officially supported system and Tauri builds it with no extra work.
+> **Packaging note:** CI builds all three v1 formats from plan §2 (AppImage, `.deb` and `.rpm`) from the first phase, so packaging problems show up early. Tauri builds the `.rpm` with no extra work.
 
 ## 9. Manual test on the four configurations
 
