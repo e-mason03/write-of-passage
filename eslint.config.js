@@ -20,6 +20,6 @@ export default tseslint.config(
   },
   {
     files: ["*.config.{js,ts}", "tests/**/*.ts"],
-    languageOptions: { globals: globals.node },
+    languageOptions: { globals: { ...globals.node, ...globals.mocha } },
   },
 );
