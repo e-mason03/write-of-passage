@@ -23,7 +23,9 @@ A local-first desktop writing app, built to replace Google Docs for personal wri
    |---|---|
    | Ubuntu | `write-of-passage_<version>_amd64.deb` |
    | Fedora | `write-of-passage-<version>.x86_64.rpm` |
-   | Any other Linux | `write-of-passage_<version>_amd64.AppImage` |
+   | Other recent Linux | `write-of-passage_<version>_amd64.AppImage` |
+
+   The AppImage is built on Ubuntu 26.04, so it needs a distribution with libraries at least that new.
 
 2. **Install it:**
 
@@ -109,7 +111,7 @@ On first run, create the test library inside `.dev/` too (for example `.dev/libr
 
 In a development profile the closed-app backup timer can't be turned on, because systemd only reads units from your real `~/.config/systemd/user/`.
 
-> **⚠ Don't commit your writing.** This repository is public. A library folder created anywhere else inside the repository **will be picked up by git**, along with its `.wop/` folder, which holds copies of your text in the search index and version history. `.gitignore` only covers `.dev/`, `WriteOfPassage/`, `library/`, `test-library*/` and backup folders at the top level. Keep real writing outside the repository (the default `~/WriteOfPassage` is fine), and check `git status` before every commit for `.md` files or `.wop/` folders you didn't mean to add.
+> **⚠ Don't commit your writing.** This repository is public. `.gitignore` ignores `.dev/`, `WriteOfPassage/`, `library/` and `test-library*/` at the top level, and `.wop/` folders and backup folders anywhere. A library folder created anywhere else inside the repository **will still have its `.md` files picked up by git**. Keep real writing outside the repository (the default `~/WriteOfPassage` is fine), and check `git status` before every commit for `.md` files or `.wop/` folders you didn't mean to add.
 
 **Credentials:** publishing credentials are stored in your **system keyring** (GNOME Keyring or KWallet), even in a development profile. Use test accounts and test sites only, never your real ones.
 
@@ -138,7 +140,7 @@ On Fedora, `WebKitWebDriver` only ships in `webkitgtk6.0`, which is built for a 
 
 ### Integration tests with real services
 
-The publishing tests run against local Docker containers (WordPress, Ghost and MinIO). Optional tests against real accounts read their credentials from `.env.local`. To set them up, copy `.env.example` to `.env.local` and fill it in. These files are added with the Phase 5 tests. **`.env*` files are ignored by git; never commit credentials.** CI uses repository secrets.
+The publishing tests run against local Docker containers (WordPress, Ghost and MinIO). Optional tests against real accounts read their credentials from `.env.local`. To set them up, copy `.env.example` to `.env.local` and fill it in. These files are added with the Phase 5 and 6 tests. **`.env*` files are ignored by git; never commit credentials.** CI uses repository secrets.
 
 ### Project layout
 
@@ -163,7 +165,7 @@ Issues and pull requests are welcome. Before opening a pull request:
 
 ## Security
 
-Please **don't open a public issue** for security problems. Report them privately through GitHub's [security advisories](../../security/advisories/new) for this repository.
+Please **don't open a public issue** for security problems. See [SECURITY.md](SECURITY.md) for how to report them privately.
 
 ## License
 

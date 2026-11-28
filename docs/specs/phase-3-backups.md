@@ -193,6 +193,7 @@ The restore screen is Settings → Backups → "Restore…".
 ## 6. Closed-app backups (systemd user timer)
 
 - **Headless mode** in the same binary: `write-of-passage --backup-now [--kind hourly|daily] --headless`. It runs the backup and verification without opening a window and exits with 0 on success or a non-zero code otherwise.
+  - Without `--kind` (as the systemd unit runs it), the scheduler's rules in §3.3 decide: a daily backup if one is due, otherwise an hourly one if the library changed, otherwise nothing. `--kind` forces that kind.
   - The flag is handled at the very start of `main`, before the Tauri builder and `tauri-plugin-single-instance` are set up. Otherwise the plugin would hand the launch to a running app and exit. So the headless backup runs whether or not the app is open.
   - It walks the library files directly rather than trusting the index, and doesn't take the app's library lock (Phase 4 §7). The backup lock (§3.3) prevents overlapping runs.
 - **Enabling** the setting writes two files:
@@ -243,7 +244,7 @@ The restore screen is Settings → Backups → "Restore…".
 - [ ] Killing the app with `kill -9` while typing loses at most the last 10 seconds (Phase 2), and version history has the last 10-minute snapshot.
 - [ ] Deleting `.wop/index.sqlite` keeps every history entry, including snapshot names and reasons (rebuilt from the sidecars).
 - [ ] Deleting a file outside the app, with no other change, triggers the next hourly backup (fingerprint check), including in headless mode.
-- [ ] A headless backup runs while the app is open.
+- [ ] A headless backup runs while the app is open, and with no `--kind` it picks daily or hourly by the §3.3 rules.
 - [ ] With the app open and idle, hourly checks find no change (the index and lock files aren't fingerprinted).
 - [ ] A document deleted outside the app (with `rm`) can be restored from the latest hourly backup through the UI, with its id and history.
 - [ ] A whole library deleted with `rm -rf` can be restored from a backup to the state of the last hourly backup.

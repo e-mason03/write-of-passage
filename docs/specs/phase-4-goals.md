@@ -25,7 +25,7 @@
 
 ### 2.1 Measuring words added and removed
 
-The Phase 1 hook `on_document_saved(old_text, new_text)` runs on every real write (`written: true`):
+The Phase 1 hook `on_document_saved(old_text, new_text)` runs on every real write (`written: true`). For external edits found by the watcher, `old_text` is the document's indexed text (`doc_text.body`, Phase 1 §7.4), read before the index is updated:
 
 1. Split `old_text` and `new_text` into words with the shared word rule (Phase 1 §8).
 2. Diff the two word sequences with the `similar` crate's Myers diff. `added` is the number of inserted words and `removed` the number of deleted words. A replaced word counts as one removed and one added.

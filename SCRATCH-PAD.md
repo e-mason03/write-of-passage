@@ -15,13 +15,12 @@ A running log of important project discoveries, improvements, and ideas.
 <!-- Document ideas and potential enhancements for future consideration. -->
 
 - **Warn when a library or backup location is inside a git repository.** The app would look for a `.git` folder in the parent folders and ask for confirmation. Discussed for the Phase 0 picker, but not adopted; the README has a warning instead.
-- **Ignore `.wop/` folders anywhere** (`**/.wop/` in `.gitignore`), so a stray library inside the repo never leaks its search index, version history or logs. Not adopted yet.
 - Unofficial Substack draft creation, opt-in and experimental ([Phase 6 §2.5](docs/specs/phase-6-substack-and-instagram.md)).
 - Instagram sign-in through OAuth with a loopback or custom-scheme redirect, instead of pasting a token.
 - IndieAuth sign-in for Micropub.
 - Updating or deleting a post after it's published. Today every publish creates a new post.
 - WordPress tags (the API needs numeric tag ids, so they're skipped in v1).
-- An APT and RPM repository so system packages update themselves.
+- An APT and RPM repository, so updates can also arrive through the system package manager (the in-app updater already handles `.deb` and `.rpm`).
 - A Flatpak and a Flathub listing (app ID `io.github.e_mason03.WriteOfPassage`).
 - S3 or WebDAV backup targets.
 - v2: macOS and Windows, multi-device sync (maybe a CRDT layer later), and images in documents.
@@ -36,10 +35,11 @@ A running log of important project discoveries, improvements, and ideas.
 - **Markdown can't keep two lists of the same kind apart** when they're next to each other; they merge into one. So the editor merges them too, and there's no "restart numbering" in the middle of a list.
 - **Substack has no official publishing API.** v1 uses copy as rich text, then paste into Substack's editor.
 - **Instagram's API can't post text on its own.** Images must be JPEG and fetched from a public URL, carousels hold up to 10 images, captions are limited to 2,200 characters and 30 hashtags, and links in captions aren't clickable.
-- **Tauri's updater supports only the AppImage on Linux.** `.deb` and `.rpm` installs need a package repository or a manual update.
+- **Tauri's updater supports AppImage, `.deb` and `.rpm` on Linux** (`.deb` since `tauri-plugin-updater` 2.1.0; all Linux formats in later versions; checked November 2026 against 2.10.1). Installing a `.deb` or `.rpm` update shows a `pkexec` password prompt.
 - **inotify has a per-user watch limit** (`fs.inotify.max_user_watches`). Very large libraries need the polling fallback in [Phase 1 §7.6](docs/specs/phase-1-storage.md).
 - **Tauri system package names (checked November 2026).** The Tauri prerequisites lists are correct for Ubuntu 26.04 and Fedora 45. On Ubuntu 26.04, the WebDriver package is now `webkitgtk-webdriver`, not `webkit2gtk-driver`, which no longer exists. On Fedora 45, `WebKitWebDriver` ships only in `webkitgtk6.0`; neither `webkit2gtk4.1` nor `webkit2gtk4.1-devel` includes it. `libxdo-devel` comes from the `xdotool` source package. GitHub's `ubuntu-26.04` runner label is generally available.
-- **App IDs can't contain a hyphen** in the username part, so `e-mason03` becomes `e_mason03`.
+- **Reverse-DNS app IDs replace hyphens with underscores by convention** (the freedesktop and Flathub guidance), so `e-mason03` becomes `e_mason03`.
+- **`.gitignore` ignores `.wop/` folders anywhere** (`**/.wop/`), so a stray library inside the repo never leaks its search index, version history or logs. Its `.md` files would still be tracked.
 - **`.gitignore` can't recognise a library by its contents,** so a library created in an uncovered folder inside the repo would be tracked.
 - **CommonMark backslash escapes only work on ASCII punctuation,** so a quote paragraph starting with `— ` that isn't an attribution is written with the entity `&#x2014;`, and attribution detection checks the source text ([Phase 1 §5.1](docs/specs/phase-1-storage.md)).
 - **A parent page can't attach listeners inside a sandboxed iframe without `allow-same-origin`.** The export preview injects its own link handler that uses `postMessage` instead ([Phase 5 §3.1](docs/specs/phase-5-export-framework.md)).

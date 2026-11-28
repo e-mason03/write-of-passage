@@ -19,7 +19,7 @@ If blocked by confusing designs, unclear requirements, or difficult-to-understan
 2. Document the steps taken to resolve the confusion.
 3. Explain what remains unclear and why progress is blocked.
 
-Record findings below.
+Record active blockers in the block below. Open questions that don't block work go in the "Blockers & Open Questions" section of `SCRATCH-PAD.md`.
 
 <!-- BLOCKERS: START -->
 
