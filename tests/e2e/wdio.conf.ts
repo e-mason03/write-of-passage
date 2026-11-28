@@ -14,9 +14,19 @@ const tauriDriver =
   path.join(os.homedir(), ".cargo/bin/tauri-driver");
 
 // One throwaway profile per run, shared by the launcher and its workers.
-const home = (process.env.WOP_E2E_HOME ??= fs.mkdtempSync(
-  path.join(os.tmpdir(), "wop-e2e-"),
-));
+// An empty value counts as unset, so the app can never fall back to the
+// real HOME and XDG folders.
+if (!process.env.WOP_E2E_HOME) {
+  process.env.WOP_E2E_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "wop-e2e-"));
+}
+const home = process.env.WOP_E2E_HOME;
+const tmp = fs.realpathSync(os.tmpdir());
+if (
+  !path.isAbsolute(home) ||
+  !fs.realpathSync(home).startsWith(tmp + path.sep)
+) {
+  throw new Error(`WOP_E2E_HOME must be a folder inside ${tmp}, not ${home}`);
+}
 
 let driver: ChildProcess | undefined;
 
