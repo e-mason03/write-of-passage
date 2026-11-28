@@ -21,6 +21,14 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2.12.7", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+uuid = { version = "1.26.1", features = ["v4", "serde"] }
+chrono = { version = "0.4.45", features = ["serde"] }
+dirs = "7.0.0"
+tracing = "0.1.44"
+tracing-appender = "0.2.5"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+tauri-plugin-dialog = "2.7.3"
+tauri-plugin-window-state = "2.4.1"
 
 [profile.release]
 codegen-units = 1
@@ -28,3 +36,6 @@ lto = true
 opt-level = 3
 panic = "abort"
 strip = true
+
+[dev-dependencies]
+tempfile = "3.27.0"
