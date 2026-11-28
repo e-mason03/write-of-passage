@@ -1,0 +1,227 @@
+@import "./theme/fonts.css";
+
+/* Palette 1 (dark) until the theme controller runs, so there's no white flash. */
+:root {
+  --wop-bg: #1a1a1a;
+  --wop-surface: #262626;
+  --wop-surface-2: #303030;
+  --wop-text: #f5f5f5;
+  --wop-text-muted: #a0a0a0;
+  --wop-fill: #7b1fa2;
+  --wop-fill-text: #f5f5f5;
+  --wop-link: #ca73f6;
+  --wop-focus: #ca73f6;
+  --wop-highlight: #ca73f6;
+  --wop-border: #3b3b3b;
+  --ui-font: "Inter", system-ui, sans-serif;
+  color-scheme: dark light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--wop-bg);
+  color: var(--wop-text);
+  font: 14px/1.45 var(--ui-font);
+}
+
+:focus-visible {
+  outline: 2px solid var(--wop-focus);
+  outline-offset: 2px;
+}
+
+button {
+  font: inherit;
+  color: var(--wop-text);
+  background: var(--wop-surface-2);
+  border: 1px solid var(--wop-border);
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+button.primary {
+  background: var(--wop-fill);
+  color: var(--wop-fill-text);
+  border-color: var(--wop-fill);
+}
+
+.muted {
+  color: var(--wop-text-muted);
+}
+
+.error {
+  border: 1px solid var(--wop-highlight);
+  background: var(--wop-surface);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+
+/* First-run picker */
+.picker {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: 24px;
+}
+.picker-card {
+  width: min(520px, 100%);
+  display: grid;
+  gap: 16px;
+}
+.picker-card h1 {
+  font:
+    600 28px/1.2 "Literata",
+    serif;
+  margin: 0;
+}
+.picker-actions {
+  display: grid;
+  gap: 8px;
+}
+.picker-actions button {
+  text-align: left;
+  padding: 10px 14px;
+}
+.path {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+}
+
+/* App shell */
+.shell {
+  display: grid;
+  grid-template-rows: 1fr auto;
+  height: 100%;
+}
+.columns {
+  display: flex;
+  min-height: 0;
+}
+.panel {
+  background: var(--wop-surface);
+  overflow: auto;
+  flex: none;
+}
+.panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--wop-border);
+}
+.panel header button {
+  padding: 2px 8px;
+}
+.panel .placeholder {
+  padding: 12px;
+}
+.resizer {
+  flex: none;
+  width: 5px;
+  cursor: col-resize;
+  background: var(--wop-border);
+}
+.resizer:hover,
+.resizer:focus-visible {
+  background: var(--wop-fill);
+}
+.editor-area {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+}
+.statusbar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 4px 12px;
+  background: var(--wop-surface-2);
+  border-top: 1px solid var(--wop-border);
+  font-size: 12px;
+}
+.statusbar .spacer {
+  flex: 1;
+}
+.statusbar button {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.collapsed-tab {
+  writing-mode: vertical-rl;
+  border-radius: 0;
+  border: none;
+  background: var(--wop-surface);
+  padding: 12px 4px;
+}
+
+/* Settings */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 50%);
+  display: grid;
+  place-items: center;
+}
+.dialog {
+  background: var(--wop-surface);
+  border: 1px solid var(--wop-border);
+  border-radius: 10px;
+  width: min(760px, 92vw);
+  max-height: 88vh;
+  overflow: auto;
+  padding: 20px 24px;
+}
+.dialog header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.dialog h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.dialog h3 {
+  font-size: 13px;
+  margin: 20px 0 8px;
+}
+.palettes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.swatch {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  text-align: left;
+  border-width: 2px;
+}
+.swatch[aria-pressed="true"] {
+  border-color: var(--wop-focus);
+}
+.swatch .line {
+  height: 6px;
+  border-radius: 3px;
+}
+.swatch .chip {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 4px;
+  font-size: 11px;
+}
+.variants {
+  display: flex;
+  gap: 16px;
+}

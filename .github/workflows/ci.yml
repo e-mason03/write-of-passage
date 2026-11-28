@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/linux-deps
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+
+  test:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/linux-deps
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+
+  build:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/linux-deps
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm tauri build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/bundle/appimage/*.AppImage
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/rpm/*.rpm
+
+  e2e-ubuntu:
+    needs: build
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: packages
+      - name: Install the .deb, the WebDriver and Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ./packages/deb/*.deb webkitgtk-webdriver xvfb
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: lts/*
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install tauri-driver --locked
+      - run: pnpm install --frozen-lockfile
+      - name: Smoke test against the installed package
+        run: xvfb-run -a pnpm test:e2e
+        env:
+          WOP_E2E_APP: /usr/bin/write-of-passage
+
+  # Non-blocking until Fedora's WebKitWebDriver (from webkitgtk6.0) is confirmed
+  # to drive a webkit2gtk-4.1 app (Phase 0 spec §8).
+  e2e-fedora:
+    needs: build
+    runs-on: ubuntu-26.04
+    continue-on-error: true
+    container: fedora:latest
+    steps:
+      - name: Install tools, the WebDriver and Xvfb
+        run: dnf install -y git nodejs cargo xorg-x11-server-Xvfb webkitgtk6.0
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: packages
+      - run: dnf install -y ./packages/rpm/*.rpm
+      - uses: pnpm/action-setup@v6
+      - run: cargo install tauri-driver --locked
+      - run: pnpm install --frozen-lockfile
+      - name: Smoke test against the installed package
+        run: xvfb-run -a pnpm test:e2e
+        env:
+          WOP_E2E_APP: /usr/bin/write-of-passage
+          TAURI_DRIVER: /github/home/.cargo/bin/tauri-driver

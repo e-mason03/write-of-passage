@@ -1,0 +1,40 @@
+[package]
+name = "write-of-passage"
+version = "0.1.0"
+description = "A local-first desktop writing app"
+authors = ["Ethan Mason"]
+license = "MIT"
+edition = "2024"
+
+[lib]
+# A distinct lib name avoids a clash with the binary name.
+name = "wop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# 2.12.7+ pulls in tao 0.37.3+, which follows the desktop colour scheme
+# through the XDG portal. Keep default features: they enable tao's `dbus`.
+tauri = { version = "2.12.7", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1.26.1", features = ["v4", "serde"] }
+chrono = { version = "0.4.45", features = ["serde"] }
+dirs = "7.0.0"
+tracing = "0.1.44"
+tracing-appender = "0.2.5"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+tauri-plugin-dialog = "2.8"
+tauri-plugin-window-state = "2.4.1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

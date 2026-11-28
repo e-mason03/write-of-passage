@@ -21,7 +21,7 @@ A running log of important project discoveries, improvements, and ideas.
 - Updating or deleting a post after it's published. Today every publish creates a new post.
 - WordPress tags (the API needs numeric tag ids, so they're skipped in v1).
 - An APT and RPM repository, so updates can also arrive through the system package manager (the in-app updater already handles `.deb` and `.rpm`).
-- A Flatpak and a Flathub listing (app ID `io.github.e_mason03.WriteOfPassage`).
+- A Flatpak and a Flathub listing. Flathub requires `io.github.e_mason03.WriteOfPassage` (underscore), which differs from the app's ID, so the Flatpak would need its own desktop file name, AppStream ID and window ID, and a way to set the window ID without Tauri's `identifier` (for example GLib's `set_prgname`).
 - S3 or WebDAV backup targets.
 - v2: macOS and Windows, multi-device sync (maybe a CRDT layer later), and images in documents.
 
@@ -38,7 +38,16 @@ A running log of important project discoveries, improvements, and ideas.
 - **Tauri's updater supports AppImage, `.deb` and `.rpm` on Linux** (`.deb` since `tauri-plugin-updater` 2.1.0; all Linux formats in later versions; checked November 2026 against 2.10.1). Installing a `.deb` or `.rpm` update shows a `pkexec` password prompt.
 - **inotify has a per-user watch limit** (`fs.inotify.max_user_watches`). Very large libraries need the polling fallback in [Phase 1 §7.6](docs/specs/phase-1-storage.md).
 - **Tauri system package names (checked November 2026).** The Tauri prerequisites lists are correct for Ubuntu 26.04 and Fedora 45. On Ubuntu 26.04, the WebDriver package is now `webkitgtk-webdriver`, not `webkit2gtk-driver`, which no longer exists. On Fedora 45, `WebKitWebDriver` ships only in `webkitgtk6.0`; neither `webkit2gtk4.1` nor `webkit2gtk4.1-devel` includes it. `libxdo-devel` comes from the `xdotool` source package. GitHub's `ubuntu-26.04` runner label is generally available.
-- **Reverse-DNS app IDs replace hyphens with underscores by convention** (the freedesktop and Flathub guidance), so `e-mason03` becomes `e_mason03`.
+- **WebKitGTK's `prefers-color-scheme` doesn't follow GNOME's dark style.** It reads GTK 3's `gtk-application-prefer-dark-theme`, so a Tauri app reported light on a dark desktop. tao 0.37.3 (18 November 2026) fixes `set_theme(None)` by reading the XDG portal's `color-scheme` (with the `dbus` feature, on by default in `tauri`), and sends theme-changed events to each window. `tauri` 2.12.7 depends on tao `^0.37.0`. An explicit `set_theme(Some(..))` is still overridden by desktop changes (tao #1382, open). The app follows Tauri's window theme instead of the media query ([Phase 0 §7.2](docs/specs/phase-0-foundations.md)).
+- **`cargo add` picks crate versions that fit the package's `rust-version`.** With `rust-version = "1.85"` it chose `tauri-plugin-dialog` 2.7, which `tauri build` then refused because the npm package was 2.8 (the CLI requires matching major and minor versions). The manifest has no `rust-version` now.
+- **WebKitWebDriver screenshots are unreliable under Xvfb.** `saveScreenshot` returns a stale frame and the next command hangs, and grabbing the X display shows black. The e2e suite checks the DOM; visual checks are manual (`docs/qa/phase-0.md`).
+- **Tauri names Linux bundles and the desktop file after `productName`,** so they come out as `Write of Passage_0.1.0_amd64.deb` and `Write of Passage.desktop`. Phase 7 must rename the release files to match the README and the desktop file to `io.github.e-mason03.WriteOfPassage.desktop`.
+- **WebdriverIO only logs errors thrown in `onPrepare`,** so a failed app build used to run the e2e tests against a stale dev-mode binary, which loads `localhost:1420` and shows "Connection refused". The config now exits on a failed build.
+- **pnpm 12 blocks dependency install scripts until they're approved.** `pnpm-workspace.yaml` allows `esbuild` and denies `edgedriver` and `geckodriver`, which only download browser drivers this project doesn't use.
+- **typescript-eslint 8.74 supports TypeScript below 6.1 only,** so the project pins TypeScript `~6.0.3`, as the Tauri template does. pnpm picks TypeScript 7 (the native compiler) by default.
+- **The neutral body text for palettes 4–6** wasn't fully specified ("a neutral off-white chosen by the search"). `deriveTokens` starts from OKLCH lightness 0.92 with no chroma (about `#E4E4E4`), and searches lighter only if it misses 4.5:1 on `--wop-surface-2`. Colour mixes (muted text, border) use OKLab, which avoids hue problems with greys.
+- **The app ID is `io.github.e-mason03.WriteOfPassage` everywhere** (decided November 2026). Tauri's `identifier` allows only letters, digits, hyphens and periods, so it can't use the underscore form. Flathub, however, requires it: hyphens in the domain part must become underscores, because D-Bus names allow a hyphen only in the last component ([Flathub requirements](https://docs.flathub.org/docs/for-app-authors/requirements), [Flatpak conventions](https://docs.flatpak.org/en/latest/conventions.html)). So a Flathub listing would need a separate ID.
+- **Tauri's `identifier` sets the window's ID only with `app.enableGTKAppId`,** which is off by default (checked in `tauri` 2.12.7 and tao 0.37.3). Without it, GTK has no application ID and the Wayland app ID is the binary name. The identifier also sets `~/.config/<identifier>/`, where the window-state plugin saves its file.
 - **`.gitignore` ignores `.wop/` folders anywhere** (`**/.wop/`), so a stray library inside the repo never leaks its search index, version history or logs. Its `.md` files would still be tracked.
 - **`.gitignore` can't recognise a library by its contents,** so a library created in an uncovered folder inside the repo would be tracked.
 - **CommonMark backslash escapes only work on ASCII punctuation,** so a quote paragraph starting with `— ` that isn't an attribution is written with the entity `&#x2014;`, and attribution detection checks the source text ([Phase 1 §5.1](docs/specs/phase-1-storage.md)).
@@ -54,8 +63,8 @@ A running log of important project discoveries, improvements, and ideas.
 None of these block Phase 0. Each one needs checking against current documentation or real testing before the phase that depends on it.
 
 **Phase 0**
-- Whether Fedora's `WebKitWebDriver` (shipped only in `webkitgtk6.0`) can drive a Tauri app built on webkit2gtk-4.1. Check this in the first week of Phase 0. The fallbacks are in [Phase 0 §8](docs/specs/phase-0-foundations.md).
-- Whether WebKitGTK's `prefers-color-scheme` follows the GNOME and KDE dark-mode settings.
+- Whether Fedora's `WebKitWebDriver` (shipped only in `webkitgtk6.0`) can drive a Tauri app built on webkit2gtk-4.1. Researched November 2026: nobody has reported trying it. WebdriverIO only checked which package ships the binary. Both packages come from the same source at the same version, so it will probably work. Test it as described in [Phase 0 §8](docs/specs/phase-0-foundations.md).
+- Whether the window theme follows the KDE and X11 dark-mode settings. Upstream only tested GNOME with Wayland. Covered by the Phase 0 §9 manual test, step 4.
 
 **Phase 1**
 - Whether the pulldown-cmark post-pass for size spans holds up, or a hand-written inline parser is needed. Decide by week 2 of the phase.

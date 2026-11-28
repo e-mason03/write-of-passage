@@ -21,7 +21,7 @@
 - The user guide.
 - The release candidate process and the QA matrix.
 
-**Out of scope:** Flatpak (straight after 1.0), translations (1.0 ships in English; every string already goes through the i18n layer set up in Phase 0 §3.3), and all v2 items (plan §9).
+**Out of scope:** Flatpak (straight after 1.0; Flathub requires underscores in app IDs, which Tauri can't use, so the Flatpak needs its own ID, see `SCRATCH-PAD.md`), translations (1.0 ships in English; every string already goes through the i18n layer set up in Phase 0 §3.3), and all v2 items (plan §9).
 
 ## 2. Onboarding (first run)
 
@@ -142,9 +142,12 @@ Re-measure every budget from earlier phases on a reference machine (a mid-range 
   - **`.deb`:** Ubuntu.
   - **`.rpm`:** Fedora.
   - All three are built in CI (Phase 0), signed where the format supports it (an RPM GPG signature, and a detached signature for the AppImage), with SHA256 sums published.
-- **Desktop entry:** `write-of-passage.desktop` with `Categories=Office;WordProcessor;`, a `MimeType=text/markdown;` entry (so "Open with Write of Passage" works and imports or opens the file), and the `StartupWMClass` set to match the window so the dock groups it correctly.
+- **App ID:** `io.github.e-mason03.WriteOfPassage`, the same everywhere: the Tauri `identifier`, the desktop file name, the AppStream ID and the window's ID.
+  - Tauri doesn't allow underscores in `identifier`, so the GitHub username keeps its hyphen.
+  - Turn on Tauri's `app.enableGTKAppId`, which is off by default. Without it the window reports the binary name (`write-of-passage`) as its Wayland app ID, which wouldn't match the desktop file. Check what it does to a second launch: it gives the app a D-Bus name, so GTK may hand a second launch to the running copy. Headless backups (Phase 3 §6) run before Tauri starts, so they aren't affected.
+- **Desktop entry:** `io.github.e-mason03.WriteOfPassage.desktop` with `Categories=Office;WordProcessor;`, a `MimeType=text/markdown;` entry (so "Open with Write of Passage" works and imports or opens the file), and `StartupWMClass` set to match the window on X11, so the dock groups it correctly. Tauri names the desktop file after `productName` (`Write of Passage.desktop`), so the packaging step renames it.
 - **Icons:** hicolor sizes from 16 to 512 px, plus a symbolic SVG.
-- **AppStream metadata** (`io.github.e_mason03.WriteOfPassage.metainfo.xml`; the hyphen in the username becomes an underscore, following the reverse-DNS naming convention for app IDs), with screenshots, so the app shows correctly in GNOME Software and KDE Discover, and as preparation for Flatpak.
+- **AppStream metadata** (`io.github.e-mason03.WriteOfPassage.metainfo.xml`, with `<launchable type="desktop-id">io.github.e-mason03.WriteOfPassage.desktop</launchable>`), with screenshots, so the app shows correctly in GNOME Software and KDE Discover, and as preparation for Flatpak.
 - **Dependencies:**
   - `.deb` and `.rpm` declare WebKitGTK 4.1, libsecret or a Secret Service provider (recommended, not required, because of the fallback) and the freedesktop notification daemon (recommended).
   - The AppImage bundles everything except the base system libraries.
