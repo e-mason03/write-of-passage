@@ -83,7 +83,7 @@ Events are appended to `.wop/log/<device_id>.jsonl`, one JSON object per line, f
 CREATE TABLE daily_stats (
   date TEXT NOT NULL,             -- local YYYY-MM-DD
   project_id TEXT NOT NULL,
-  doc_id TEXT,                    -- NULL for manual entries
+  doc_id TEXT NOT NULL DEFAULT '', -- '' for manual entries (NULL would defeat the primary key)
   source TEXT NOT NULL,           -- editor | external | manual
   added INTEGER NOT NULL,
   removed INTEGER NOT NULL,
@@ -102,7 +102,7 @@ CREATE TABLE log_cursor (device_id TEXT PRIMARY KEY, byte_offset INTEGER NOT NUL
 ```
 
 - New log lines are applied as they're appended. `log_cursor` tracks how far each device's log has been read.
-- An index rebuild (Phase 1 §7.5) replays all log files from the start. For 5 years of daily writing, that's under 100,000 lines, which takes well under 1 second.
+- An index rebuild (Phase 1 §7.5) replays all log files from the start. Five years of daily 2-hour sessions, with events combined per minute (§2.3), is about 250,000 lines, replayed in under 2 seconds.
 - A `manual_words` event with a negative delta is stored as `removed`, and a positive one as `added`.
 
 ## 3. Goal model

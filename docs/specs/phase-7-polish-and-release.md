@@ -21,7 +21,7 @@
 - The user guide.
 - The release candidate process and the QA matrix.
 
-**Out of scope:** Flatpak (straight after 1.0), translations (1.0 ships in English, but every string goes through an i18n layer so they can be added later), and all v2 items (plan §9).
+**Out of scope:** Flatpak (straight after 1.0), translations (1.0 ships in English; every string already goes through the i18n layer set up in Phase 0 §3.3), and all v2 items (plan §9).
 
 ## 2. Onboarding (first run)
 

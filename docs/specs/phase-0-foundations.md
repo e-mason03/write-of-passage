@@ -74,6 +74,7 @@ write-of-passage/
 - **Rust:** edition 2021 or later, `cargo fmt`, `cargo clippy -D warnings`.
 - **`package.json` scripts:** `lint`, `format`, `test` (Vitest and `cargo test`), `test:e2e` and `tauri`. These are the commands documented in the README; keep the two in step.
 - **Frontend state:** Zustand, with one store per area (settings, library, and later editor, goals, export).
+- **Strings:** every user-facing string goes through an i18n layer (`i18next` with `react-i18next`) from the start, so translations can be added later. 1.0 ships in English only (Phase 7).
 - **Commits:** short imperative subject lines. No other process is required at this stage.
 
 ## 4. App settings

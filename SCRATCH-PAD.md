@@ -38,8 +38,14 @@ A running log of important project discoveries, improvements, and ideas.
 - **Instagram's API can't post text on its own.** Images must be JPEG and fetched from a public URL, carousels hold up to 10 images, captions are limited to 2,200 characters and 30 hashtags, and links in captions aren't clickable.
 - **Tauri's updater supports only the AppImage on Linux.** `.deb` and `.rpm` installs need a package repository or a manual update.
 - **inotify has a per-user watch limit** (`fs.inotify.max_user_watches`). Very large libraries need the polling fallback in [Phase 1 §7.6](docs/specs/phase-1-storage.md).
+- **Tauri system package names (checked November 2026).** The Tauri prerequisites lists are correct for Ubuntu 26.04 and Fedora 45. On Ubuntu 26.04, the WebDriver package is now `webkitgtk-webdriver`, not `webkit2gtk-driver`, which no longer exists. On Fedora 45, `WebKitWebDriver` ships only in `webkitgtk6.0`; neither `webkit2gtk4.1` nor `webkit2gtk4.1-devel` includes it. `libxdo-devel` comes from the `xdotool` source package. GitHub's `ubuntu-26.04` runner label is generally available.
 - **App IDs can't contain a hyphen** in the username part, so `e-mason03` becomes `e_mason03`.
 - **`.gitignore` can't recognise a library by its contents,** so a library created in an uncovered folder inside the repo would be tracked.
+- **CommonMark backslash escapes only work on ASCII punctuation,** so a quote paragraph starting with `— ` that isn't an attribution is written with the entity `&#x2014;`, and attribution detection checks the source text ([Phase 1 §5.1](docs/specs/phase-1-storage.md)).
+- **A parent page can't attach listeners inside a sandboxed iframe without `allow-same-origin`.** The export preview injects its own link handler that uses `postMessage` instead ([Phase 5 §3.1](docs/specs/phase-5-export-framework.md)).
+- **`cosmic-text` (through `fontdb`) can't load WOFF2,** so fonts are bundled as TTF only.
+- **SQLite allows NULL in non-integer primary key columns, and treats each NULL as distinct,** so upserts on such keys silently insert duplicates. `daily_stats.doc_id` uses `''` instead.
+- **`tauri-plugin-single-instance` hands a second launch to the running app,** so `--backup-now` must be handled before the plugin is set up ([Phase 3 §6](docs/specs/phase-3-backups.md)).
 
 ## Blockers & Open Questions
 
@@ -48,8 +54,7 @@ A running log of important project discoveries, improvements, and ideas.
 None of these block Phase 0. Each one needs checking against current documentation or real testing before the phase that depends on it.
 
 **Phase 0**
-- Exact Tauri 2 system package names on Ubuntu 26.04 and the current Fedora (the README lists them from memory).
-- Which Fedora package provides `WebKitWebDriver` for end-to-end tests.
+- Whether Fedora's `WebKitWebDriver` (shipped only in `webkitgtk6.0`) can drive a Tauri app built on webkit2gtk-4.1. Check this in the first week of Phase 0. The fallbacks are in [Phase 0 §8](docs/specs/phase-0-foundations.md).
 - Whether WebKitGTK's `prefers-color-scheme` follows the GNOME and KDE dark-mode settings.
 
 **Phase 1**

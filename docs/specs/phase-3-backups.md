@@ -202,6 +202,7 @@ The restore screen is Settings → Backups → "Restore…".
   It then runs `systemctl --user daemon-reload` and `systemctl --user enable --now write-of-passage-backup.timer`. Disabling stops and removes both.
 - **AppImage path changes:** if the user moves the AppImage, the stored path breaks. On each launch, the app compares `ExecStart` with its current executable path (`$APPIMAGE` when running as an AppImage) and rewrites it if they differ.
 - **Systemd not available:** the setting is greyed out with an explanation. This is unlikely on the supported systems.
+- **Development profiles:** the systemd user manager only reads units from the real `~/.config/systemd/user/`. If `XDG_CONFIG_HOME` is set to anything other than `~/.config` (the README's development profile), the timer setting is turned off with an explanation, so a development build never installs units.
 
 ## 7. Secrets module (`src-tauri/src/secrets.rs`)
 

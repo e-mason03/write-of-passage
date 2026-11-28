@@ -70,7 +70,7 @@ The app never deletes your library, settings or backups when you uninstall it.
   sudo dnf group install c-development
   ```
 
-  If these package names have changed, the [Tauri prerequisites page](https://v2.tauri.app/start/prerequisites/) has the current list.
+  These names were checked against Ubuntu 26.04 LTS and Fedora 45 in November 2026. If they've changed since, the [Tauri prerequisites page](https://v2.tauri.app/start/prerequisites/) has the current list.
 
 ### Build
 
@@ -107,6 +107,8 @@ pnpm tauri dev
 
 On first run, create the test library inside `.dev/` too (for example `.dev/library`).
 
+In a development profile the closed-app backup timer can't be turned on, because systemd only reads units from your real `~/.config/systemd/user/`.
+
 > **⚠ Don't commit your writing.** This repository is public. A library folder created anywhere else inside the repository **will be picked up by git**, along with its `.wop/` folder, which holds copies of your text in the search index and version history. `.gitignore` only covers `.dev/`, `WriteOfPassage/`, `library/`, `test-library*/` and backup folders at the top level. Keep real writing outside the repository (the default `~/WriteOfPassage` is fine), and check `git status` before every commit for `.md` files or `.wop/` folders you didn't mean to add.
 
 **Credentials:** publishing credentials are stored in your **system keyring** (GNOME Keyring or KWallet), even in a development profile. Use test accounts and test sites only, never your real ones.
@@ -125,13 +127,14 @@ On first run, create the test library inside `.dev/` too (for example `.dev/libr
 
 ```sh
 cargo install tauri-driver --locked
-sudo apt install webkit2gtk-driver           # Ubuntu
-# Fedora: install the package that provides WebKitWebDriver
-#   dnf provides '*/WebKitWebDriver'
+sudo apt install webkitgtk-webdriver         # Ubuntu
+sudo dnf install webkitgtk6.0                # Fedora (see the note below)
 pnpm test:e2e
 ```
 
 To run them without a visible window, use `xvfb-run pnpm test:e2e`.
+
+On Fedora, `WebKitWebDriver` only ships in `webkitgtk6.0`, which is built for a newer WebKitGTK API than the 4.1 one the app uses. Whether that driver can control the app is still being checked; see `SCRATCH-PAD.md`.
 
 ### Integration tests with real services
 

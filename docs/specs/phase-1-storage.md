@@ -148,7 +148,7 @@ Raw blocks are written back byte for byte.
 
 A failed check doesn't block saving. The paragraph is simply kept as raw text, like any other unsupported formatting.
 
-**Bare URLs:** a URL typed as plain text without `<…>` is ordinary text in the file. CommonMark doesn't link it, and this parser doesn't use the GFM autolink extension. If the editor turns a typed URL into a link (a Phase 2 decision), it's saved in the `<…>` form.
+**Bare URLs:** a URL typed as plain text without `<…>` is ordinary text in the file. CommonMark doesn't link it, and this parser doesn't use the GFM autolink extension. If the editor turns a typed URL into a link (Phase 2 §2.4), it's saved in the `<…>` form when its text is the URL, and as an inline link otherwise.
 
 ### 4.5 Lists
 
@@ -195,7 +195,7 @@ The parser is built on `pulldown-cmark` with `ENABLE_FOOTNOTES` and `ENABLE_TASK
 3. **Size spans:** pulldown-cmark doesn't know the `[…]{.size-x}` syntax. Without a matching link definition it emits plain text. A post-pass over each block's inline events looks for a `[` text event, then any inline events, then a text event starting with `]{.size-sm}`, `]{.size-lg}` or `]{.size-xl}` at the same nesting depth. It applies the size mark to the runs in between. Spans can't be nested, and an unmatched or invalid span makes the paragraph `Raw`.
 4. **Attribution:** in a quote, a last paragraph whose **source text** starts with `— ` (the U+2014 character itself, then a space) becomes `attribution`. The check is on the source, not the decoded text, so an escaped dash (§5.2 rule 3) stays an ordinary paragraph.
 5. **Marks:** nested emphasis and links are flattened into runs with mark sets. Adjacent runs with identical marks are merged.
-6. **Links that touch:** two links next to each other in the file with the same `href` (`[a](u)[b](u)`) become one link when parsed. This is the only way two links can merge, and the canonical output never writes links next to each other with the same `href`, so P1 still holds.
+6. **Links that touch:** two links with the same `href` become one link when parsed if they're next to each other in the file (`[a](u)[b](u)`), or separated only by size-span markup (`[a](u)[[b](u)]{.size-lg}`). This is the only way two links can merge, and the canonical output never writes links next to each other with the same `href`, so P1 still holds.
 7. **Lists:** `Start(List(first_number))` and `Start(Item)` events build `List` and `ListItem`, recording the nesting depth. pulldown-cmark wraps item content in `Paragraph` events only for loose lists, so the mapper accepts item content either with or without a single `Paragraph` wrapper. Any unsupported form in §4.5, or a `TaskListMarker` event, makes the whole top-level list `Raw`, captured from the outermost list's source range. Adjacent top-level lists of the same kind are then merged.
 
 **Fallback:** if the post-pass in step 3 proves brittle, replace the inline layer with a small hand-written parser for the closed inline grammar. Block splitting stays with pulldown-cmark. This decision is made by week 2 of the phase.
@@ -255,21 +255,24 @@ The **no-op save rule** gives the plan's "byte-identical" guarantee even for non
 - A **subfolder** contains `.folder.json`: `{ "id", "order": [child ids] }`.
 - Children listed in `order` come first, in that order. Children not listed (for example created outside the app) follow alphabetically. Ids in `order` that no longer exist are dropped the next time the order is saved.
 - A top-level folder without `.project.json` is treated as a project: the file is created on first scan, with the folder name as the project name.
+- **Unsorted:** `.md` files directly in the library root belong to an *Unsorted* pseudo-project with the fixed id `00000000-0000-0000-0000-000000000000`. It has no folder and no `.project.json`, its documents are listed alphabetically, and it can't be renamed, moved or trashed. It's shown only when it has documents. Documents can be moved into and out of it like any other project.
 - `.wop/` is reserved. Other dot-files and non-`.md` files are ignored and not shown in the tree.
 
 ### 7.2 Renames and moves
 
-- Renaming a document writes the new `title` to the front matter, then renames the file to `sanitize(title).md`:
+- Renaming a document writes the new `title` to the front matter, then renames the file to `sanitize(title).md`. Renaming a folder renames it to `sanitize(name)`. Renaming a project does the same and also updates `name` in `.project.json`. `sanitize` works like this:
   - `/` becomes `-` and control characters are removed.
-  - The name is cut to 200 bytes.
+  - Leading dots and spaces are removed, so a name can never become a hidden dot-file or clash with `.wop/`.
+  - The name is cut to 200 bytes, on a UTF-8 character boundary.
+  - A name that's empty after this (for example only dots or slashes) is rejected.
   - If the name is taken, ` (2)`, ` (3)` and so on are appended.
 - Moving a document or folder is a `rename(2)` within the library, plus an update to the `order` of the old and new parents.
 - **Nothing in the app refers to a document by path.** Paths are looked up in the index by id.
 
 ### 7.3 Ids
 
-- On scan, a `.md` file with no `id` is given one, written into its front matter with the safe-write routine.
-- If two files have the same `id` (for example a copy made in the file manager), the file found second gets a new id, and the event is logged.
+- On scan, a `.md` file with no `id` is given one, written into its front matter with the safe-write routine. Only the `id:` line is inserted (creating the front matter if there is none). The body and the other keys are never rewritten.
+- If two files have the same `id` (for example a copy made in the file manager), the one whose path matches the index keeps it. If neither does, the file with the older creation time keeps it, and after that the one whose path sorts first. The other file gets a new id, and the event is logged.
 - The library folder belongs to the app, so adding ids is acceptable. The user guide says so.
 
 ### 7.4 SQLite index
@@ -309,6 +312,7 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 ### 7.6 File watcher
 
 - The watcher uses `notify` (inotify) on the whole library, recursively, with a 300 ms debounce.
+- **`.wop/` and temporary files are excluded by the watcher itself,** not just by the scanner, so writes to history, logs and the SQLite WAL produce no events. (v2 sync will watch `.wop/log/` separately.)
 - **Own writes are ignored:** the backend remembers the hash of each file it writes. An event for a file whose current hash matches is ignored.
 - **Other changes** update the index and emit the events below.
 - **Large libraries:** inotify has a per-user watch limit (`fs.inotify.max_user_watches`). If the app hits it, it falls back to polling every 5 seconds and shows a notice explaining how to raise the limit.
@@ -349,15 +353,16 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 ## 10. Testing
 
 - **Golden files:** `tests/fixtures/markdown/`, at least 40 pairs of `input.md` and `expected.md` (the canonical output). They cover every element, every combination of marks, escaping edge cases, Unicode, every kind of `Raw` block, footnote renumbering, orphan footnotes, attributions and unknown front matter keys. Expected files are already canonical, so they also test property P3.
-- **Link golden files** (part of the 40+): inline links, autolinks, email autolinks, links combined with every other mark, a link spanning two sizes, links around a footnote reference, destinations with spaces, parentheses, query strings, fragments, Unicode and percent-encoding, and every form in the §4.4 table that must become `Raw`. Includes a file whose only content outside its paragraphs is a link reference definition, to prove the gap check keeps it.
+- **Link golden files** (part of the 40+): inline links, autolinks, email autolinks, links combined with every other mark, a link spanning two sizes, links around a footnote reference, destinations with spaces, parentheses, query strings, fragments, Unicode and percent-encoding, and every form in the §4.4 table that must become `Raw`. Includes a file whose only content outside its paragraphs is a link reference definition, to prove the gap check keeps it, and a link spanning normal → large → normal sizes.
 - **Escaping golden files** (part of the 40+): `&` in text and in destinations, entity-like text such as `&copy;`, `<` and `>` in destinations, quote paragraphs starting with `— ` that aren't attributions, and leading and trailing spaces.
 - **Link safety test:** no input, generated or hand-written, ever produces a link mark whose `href` scheme is anything other than `http`, `https` or `mailto`. Covers case and whitespace tricks such as `JaVaScRiPt:`, ` javascript:` and entity-encoded schemes.
 - **List golden files** (part of the 40+): bulleted and numbered lists, start numbers 0, 1, 7 and 10 (a marker width change), nesting to 4 levels with mixed kinds, every inline mark inside items, links and footnote references in items, hard breaks in items, item text that needs line-start escaping, and every normalization in §4.5 (the expected file shows the canonical result). Plus every form in the §4.5 `Raw` table, including task lists and a 5-level list.
 - **Property-based tests** (`proptest`): generate random ASTs (marks, sizes, links with random valid `href`s, lists up to 4 levels with random start numbers, hard breaks, footnotes, quotes, punctuation-heavy and Unicode text) and check P1, P2 and P4. Each run uses 10,000 cases in CI and 1,000,000 in a weekly scheduled job.
 - **Fuzzing** (`cargo-fuzz`): feed arbitrary bytes into `parse`. It must never panic, and P1 must hold for whatever it produces. Run for 10 minutes in the weekly job.
 - **Safe-write fault injection:** a test helper kills a child process at each step of `safe_write` (using `fail` crate failpoints). After a kill at any point, the target holds either the complete old content or the complete new content, never anything else.
-- **Watcher tests:** an external write, a delete, and a rename into and out of the library are each picked up within 1 second, and the app's own writes don't trigger events.
+- **Watcher tests:** an external write, a delete, and a rename into and out of the library are each picked up within 1 second, and neither the app's own writes nor writes inside `.wop/` trigger events.
 - **Index tests:** after a rebuild, the result is identical to an incremental build of the same files, including trash state. A corrupt index is rebuilt automatically.
+- **Library structure tests:** root-level files appear in Unsorted, `sanitize` handles leading dots and multi-byte characters at the 200-byte cut, and duplicate ids are resolved by the rule in §7.3 whatever the scan order.
 - **Frontend:** AST ⇄ ProseMirror mapping tests (the editor schema itself is in Phase 2; the mapping functions and their tests are written here).
 
 ## 11. Acceptance criteria

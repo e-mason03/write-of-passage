@@ -18,7 +18,7 @@
 - Smart quotes, footnotes, inline sizes, links, lists, raw blocks and the status bar.
 - Autosave and the disk-conflict prompt.
 - Focus mode.
-- The Projects tree: CRUD, drag-and-drop, duplicate, reveal in file manager, filter, Recent and Trash.
+- The Projects tree: CRUD, drag-and-drop, sorting, duplicate, reveal in file manager, filter, Recent and Trash.
 - The full-text search UI.
 
 **Out of scope:** version history (Phase 3), goals (Phase 4), export (Phase 5), and tabs or several documents open at once (one document at a time in v1).
@@ -90,7 +90,7 @@ Only these extensions are registered. Anything not registered can't be pasted or
   - Hovering or focusing it shows a tooltip with the footnote text.
   - Clicking it scrolls to the footnote. The footnote has a ↩ back-link.
   - Numbering is computed live from reference order and matches what the serializer writes.
-  - Deleting a reference deletes its footnote, after a confirmation if the footnote isn't empty.
+  - Deleting the last reference to a footnote deletes the footnote, after a confirmation if it isn't empty. Deleting one of several references to the same footnote leaves the footnote alone.
 - **Raw blocks:**
   - Shown in monospace on a `--wop-surface` background, labelled "Unsupported formatting, kept as is".
   - Double-click edits them as plain text in place.
@@ -108,7 +108,9 @@ Only these extensions are registered. Anything not registered can't be pasted or
   - `example.com` with no scheme gets `https://` added, and the change is shown before applying.
   - An address with an `@` and no scheme gets `mailto:` added.
   - Anything still invalid shows an inline error, for example "Only web (https://) and email links are supported", and the link isn't applied.
-- **Automatic links:** a URL typed in plain text becomes a link when followed by a space or punctuation (`autolink: true`, limited to `http`, `https` and `mailto` with `protocols` and `isAllowedUri`). Ctrl+Z straight afterwards undoes only the linking. This can be turned off with `editor.autolink`, on by default. Automatic links are saved in the `<…>` form (Phase 1 §4.4).
+- **Automatic links:** a URL typed in plain text becomes a link when followed by a space or punctuation (`autolink: true`, limited to `http`, `https` and `mailto` with `protocols` and `isAllowedUri`). Ctrl+Z straight afterwards undoes only the linking. This can be turned off with `editor.autolink`, on by default.
+  - A URL typed with its scheme is saved in the `<…>` form (Phase 1 §4.4).
+  - One typed without a scheme, such as `www.example.com`, gets `https://` added (`defaultProtocol: 'https'`). Its text and `href` then differ, so it's saved as `[www.example.com](https://www.example.com)`.
 - **Opening links:**
   - A plain click places the cursor (`openOnClick: false`), so writing is never interrupted.
   - Ctrl+click, Ctrl+Enter or **Open** passes the URL to the system browser or mail client with `tauri-plugin-opener`, after checking the scheme again.
@@ -178,6 +180,8 @@ The status bar shows: words · characters · pages · save state.
 - **Component:** `react-arborist`, which has virtualization, keyboard navigation, drag-and-drop and inline rename.
 - **Node rows:** an icon (project, folder or document), the name, and an optional word-count badge (toggled under View → Show word counts). A folder or project badge shows the sum of its subtree, from the index.
 - **Selection:** a single click opens the document. Expanded and collapsed state is saved per library, in the settings under `tree_state`.
+- **Sort:** View → Sort by offers **Manual** (the default, using `order`), **Name** and **Date modified**. Name and Date modified change only the view and leave `order` alone, so drag-and-drop reordering is turned off until Manual is chosen again (moving into another folder still works). The choice is saved per library in `tree_state`.
+- **Unsorted** (Phase 1 §7.1) appears below the projects when the library root has documents.
 
 ### 4.2 Operations
 
@@ -229,13 +233,13 @@ Each operation is a backend command that updates the files first, then the index
 - **Unit (Vitest):**
   - Every schema node and mark ⇄ AST mapping, including unknown content dropped on paste.
   - Smart-quote input rules (opening and closing, apostrophes in contractions, quotes after an em dash).
-  - Footnote numbering and delete behaviour.
+  - Footnote numbering and delete behaviour, including a footnote with several references.
   - Autosave timing: the 2-second pause, the 10-second maximum during continuous typing, and no save when the document isn't dirty.
   - Link validation against the shared `urls.json` fixtures, the `https://` and `mailto:` completion, automatic linking (and its undo), and pasting a URL over a selection.
   - List keyboard behaviour: Tab and Shift+Tab, the 4-level limit, Enter on an empty item, Backspace at the start of an item, and merging adjacent same-kind lists.
   - Paste of nested lists deeper than 4 levels and of multi-paragraph items.
   - Header preset → CSS variable generation.
-- **Backend (`cargo test`):** each tree command against a temporary library (files, `order` and index are checked after each), trash restore to a missing parent, the 30-day purge, and duplicate assigning fresh ids throughout.
+- **Backend (`cargo test`):** each tree command against a temporary library (files, `order` and index are checked after each), sorting by name and date without changing `order`, trash restore to a missing parent, the 30-day purge, and duplicate assigning fresh ids throughout.
 - **End-to-end (WebdriverIO):**
   - Create a project with folders and documents, type text using every format, quit and relaunch: everything is restored.
   - Edit a file externally while it's open, with and without unsaved changes: the conflict prompt appears.
@@ -272,7 +276,7 @@ Each operation is a backend command that updates the files first, then the index
 9. Conflict banner and the diff view.
 10. Focus mode.
 11. Header presets: model, CSS variables and the settings UI.
-12. Tree component, its commands and drag-and-drop.
+12. Tree component, its commands, sorting and drag-and-drop.
 13. Trash and purge.
 14. Recent, filter, search panel and quick open.
 15. Performance profiling on WebKitGTK.
