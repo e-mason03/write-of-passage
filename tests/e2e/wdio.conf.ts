@@ -56,6 +56,8 @@ export const config: WebdriverIO.Config = {
     { "tauri:options": { application: app } } as WebdriverIO.Capabilities,
   ],
   logLevel: "warn",
+  // Cold CI runners can take over the 5 s default to render the first screen.
+  waitforTimeout: 30_000,
   framework: "mocha",
   reporters: ["spec"],
   mochaOpts: { ui: "bdd", timeout: 60_000 },
