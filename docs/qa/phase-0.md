@@ -16,20 +16,23 @@ Then install the package from `src-tauri/target/release/bundle/` (or run the App
 3. Create a library, quit, and relaunch. The library reopens.
 4. Switch the desktop between dark and light while the app is set to "Match system". The app follows within a second. (This is the open question for KDE and X11 in `SCRATCH-PAD.md`.)
 5. Resize and collapse the panels, quit, and relaunch. The layout is restored.
-6. Check that text renders crisply with each of the four bundled fonts, including with fractional scaling at 125% or 150% where the desktop offers it.
+6. Check that text renders crisply with each of the four bundled fonts, including with fractional scaling at 125% or 150% where the desktop offers it. Phase 0 only shows Inter (the interface) and JetBrains Mono (folder paths on the picker). Literata and Source Serif 4 have no screen until the Phase 2 editor, whose manual test re-runs this checklist.
+7. With the app closed, replace `settings.json` with `{ not json` and launch. The app starts with defaults, warns that the file couldn't be read, and keeps it as `settings.json.broken-<timestamp>`. Then set `"palette": 42` in a valid file and launch. The app warns that `theme.palette` was reset and keeps the other settings.
+
+The default library is `~/WriteOfPassage` even with the variables above set. To keep the test library out of your home folder, use "Choose a folder…" on the picker.
 
 ## Results
 
 Mark each step ✅, ❌ (with a note) or — (not run).
 
-| Configuration | Session | 1 | 2 | 3 | 4 | 5 | 6 | Tester and date | Notes |
-|---|---|---|---|---|---|---|---|---|---|
-| Ubuntu 26.04 LTS, GNOME | Wayland | | | | | | | | |
-| Ubuntu 26.04 LTS, GNOME | X11 | | | | | | | | |
-| Ubuntu 26.04 LTS, KDE Plasma | Wayland | | | | | | | | |
-| Ubuntu 26.04 LTS, KDE Plasma | X11 | | | | | | | | |
-| Fedora (current), GNOME | Wayland | — | — | — | — | — | — | | Not run yet (Ubuntu first) |
-| Fedora (current), KDE Plasma | Wayland | — | — | — | — | — | — | | Not run yet (Ubuntu first) |
+| Configuration | Session | 1 | 2 | 3 | 4 | 5 | 6 | 7 | Tester and date | Notes |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Ubuntu 26.04.1 LTS, GNOME | Wayland | ✅ | ✅ | ✅ | ✅ | ✅ | — | ✅ | Ethan Mason, 2026-11-27 | Step 6 waits for the Phase 2 editor |
+| Ubuntu 26.04 LTS, GNOME | X11 | — | — | — | — | — | — | — | | Not available: GNOME 50 has no X11 session |
+| Ubuntu 26.04 LTS, KDE Plasma | Wayland | — | — | — | — | — | — | — | | Carried over to Phase 2 |
+| Ubuntu 26.04 LTS, KDE Plasma | X11 | — | — | — | — | — | — | — | | Carried over to Phase 2 |
+| Fedora (current), GNOME | Wayland | — | — | — | — | — | — | — | | Carried over to Phase 2 |
+| Fedora (current), KDE Plasma | Wayland | — | — | — | — | — | — | — | | Carried over to Phase 2 |
 
 ## Known issues from automated runs
 

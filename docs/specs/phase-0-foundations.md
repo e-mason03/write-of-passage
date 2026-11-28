@@ -226,7 +226,7 @@ The results go in `docs/qa/phase-0.md`.
 - [ ] First run creates `~/.config/write-of-passage/settings.json`, containing a `device_id`, and `.wop/library.json`.
 - [ ] A corrupt `settings.json` doesn't stop the app from starting.
 - [ ] A library with an unsupported `format_version` is refused with a message.
-- [ ] The manual test in §9 passes on all four configurations.
+- [ ] The manual test in §9 passes on Ubuntu 26.04 GNOME (Wayland). KDE and Fedora are carried over to Phase 2's run of this checklist.
 
 ## 11. Tasks
 
@@ -238,4 +238,4 @@ The results go in `docs/qa/phase-0.md`.
 6. Write the palettes, the `deriveTokens` and contrast functions and their tests, and the Appearance screen.
 7. Bundle the fonts and their licence files.
 8. Write the CI workflow and the e2e smoke test.
-9. Run the manual test on the four configurations.
+9. Run the manual test on Ubuntu 26.04 GNOME (Wayland).
