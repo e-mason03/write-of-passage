@@ -1,0 +1,434 @@
+/* The writing surface (Phase 2 spec §2.3). */
+
+.editor-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  position: relative;
+}
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--wop-border);
+  background: var(--wop-bg);
+}
+.topbar select {
+  font: inherit;
+  color: var(--wop-text);
+  background: var(--wop-surface-2);
+  border: 1px solid var(--wop-border);
+  border-radius: 6px;
+  padding: 4px 8px;
+}
+.topbar button {
+  padding: 3px 10px;
+}
+.topbar .spacer {
+  flex: 1;
+}
+.doc-notice {
+  font-size: 12px;
+}
+.doc-scroll {
+  flex: 1;
+  overflow: auto;
+  position: relative;
+  min-height: 0;
+}
+.doc-scroll[hidden] {
+  display: none;
+}
+.empty-editor {
+  margin: auto;
+}
+
+.doc {
+  font-family: var(--doc-font);
+  font-size: var(--doc-size);
+  line-height: 1.6;
+  max-width: 68ch;
+  margin: 0 auto;
+  padding: 48px 24px 40vh;
+  outline: none;
+  counter-reset: h1;
+  overflow-wrap: break-word;
+}
+.doc p {
+  margin: 0 0 0.9em;
+}
+.doc ::selection {
+  background: var(--wop-fill);
+  color: var(--wop-fill-text);
+}
+.doc p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: var(--wop-text-muted);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+
+/* Headings follow the presets (§3). Numbers are presentation only. */
+.doc h1,
+.doc h2,
+.doc h3 {
+  line-height: 1.25;
+}
+.doc h1 {
+  font-family: var(--h1-font);
+  font-size: var(--h1-size);
+  font-weight: var(--h1-weight);
+  font-style: var(--h1-style);
+  text-transform: var(--h1-transform);
+  font-variant-caps: var(--h1-variant);
+  margin: var(--h1-space-before) 0 var(--h1-space-after);
+  counter-increment: h1;
+  counter-reset: h2;
+}
+.doc h2 {
+  font-family: var(--h2-font);
+  font-size: var(--h2-size);
+  font-weight: var(--h2-weight);
+  font-style: var(--h2-style);
+  text-transform: var(--h2-transform);
+  font-variant-caps: var(--h2-variant);
+  margin: var(--h2-space-before) 0 var(--h2-space-after);
+  counter-increment: h2;
+  counter-reset: h3;
+}
+.doc h3 {
+  font-family: var(--h3-font);
+  font-size: var(--h3-size);
+  font-weight: var(--h3-weight);
+  font-style: var(--h3-style);
+  text-transform: var(--h3-transform);
+  font-variant-caps: var(--h3-variant);
+  margin: var(--h3-space-before) 0 var(--h3-space-after);
+  counter-increment: h3;
+}
+.doc h1::before {
+  content: var(--h1-number, none);
+}
+.doc h2::before {
+  content: var(--h2-number, none);
+}
+.doc h3::before {
+  content: var(--h3-number, none);
+}
+
+/* Inline sizes are relative, so the base size rescales them. */
+.doc .size-sm {
+  font-size: 0.85em;
+}
+.doc .size-lg {
+  font-size: 1.25em;
+}
+.doc .size-xl {
+  font-size: 1.6em;
+}
+
+.doc a {
+  color: var(--wop-link);
+  text-decoration: underline;
+  cursor: text;
+}
+
+.doc blockquote {
+  margin: 0 0 0.9em;
+  padding: 0 0 0 1.2em;
+  border-left: 3px solid var(--wop-border);
+}
+.doc .attribution {
+  margin: -0.3em 0 0.9em;
+  font-size: 0.95em;
+}
+.doc .attribution::before {
+  content: "— ";
+}
+
+.doc ul,
+.doc ol {
+  margin: 0 0 0.9em;
+  padding-left: 1.5em;
+}
+.doc li > p {
+  margin: 0;
+}
+.doc li > ul,
+.doc li > ol {
+  margin: 0;
+}
+.doc ul {
+  list-style-type: disc;
+}
+.doc ul ul {
+  list-style-type: circle;
+}
+.doc ul ul ul {
+  list-style-type: square;
+}
+.doc ul ul ul ul {
+  list-style-type: "▫  ";
+}
+
+.doc sup.footnote-ref {
+  color: var(--wop-link);
+  cursor: pointer;
+  font-size: 0.7em;
+  line-height: 0;
+  padding: 0 1px;
+}
+.doc sup.footnote-ref::after {
+  content: attr(data-n);
+}
+.doc sup.footnote-ref.ProseMirror-selectednode {
+  outline: 2px solid var(--wop-focus);
+  border-radius: 2px;
+}
+.doc section.footnotes {
+  margin-top: 3em;
+  padding-top: 1em;
+  border-top: 1px solid var(--wop-border);
+  font-size: 0.9em;
+}
+.doc section.footnotes ol {
+  list-style: none;
+  padding: 0;
+}
+.doc li.footnote {
+  display: flex;
+  gap: 0.5em;
+  margin-bottom: 0.4em;
+}
+.doc li.footnote::before {
+  content: attr(data-n) ".";
+  color: var(--wop-text-muted);
+  min-width: 1.6em;
+  text-align: right;
+}
+.doc li.footnote .footnote-text {
+  flex: 1;
+  min-width: 1ch;
+}
+.doc li.footnote.unreferenced .footnote-text::after {
+  content: " (no references)";
+  color: var(--wop-text-muted);
+  font-style: italic;
+}
+.footnote-back {
+  border: none;
+  background: none;
+  color: var(--wop-link);
+  padding: 0 4px;
+  font-size: 0.9em;
+}
+
+.doc .raw-block {
+  background: var(--wop-surface);
+  border: 1px dashed var(--wop-border);
+  border-radius: 6px;
+  margin: 0 0 0.9em;
+  padding: 6px 10px 8px;
+}
+.raw-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font: 12px var(--ui-font);
+  color: var(--wop-text-muted);
+}
+.raw-bar button {
+  font-size: 12px;
+  padding: 2px 8px;
+}
+.doc .raw-block pre,
+.raw-edit {
+  font:
+    0.85em/1.5 "JetBrains Mono",
+    monospace;
+  white-space: pre-wrap;
+  margin: 6px 0 0;
+}
+.raw-edit {
+  width: 100%;
+  color: var(--wop-text);
+  background: var(--wop-bg);
+  border: 1px solid var(--wop-focus);
+  border-radius: 4px;
+  padding: 4px;
+}
+.doc .raw-block.ProseMirror-selectednode {
+  outline: 2px solid var(--wop-focus);
+}
+
+.doc .search-match {
+  background: var(--wop-fill);
+  color: var(--wop-fill-text);
+  border-radius: 2px;
+}
+
+/* Focus mode (§2.7). */
+.editor-pane.focus-mode .doc {
+  padding-top: 20vh;
+}
+.editor-pane.dim .doc > *:not(.is-current),
+.editor-pane.dim .doc section.footnotes li:not(.is-current) {
+  color: var(--wop-text-muted);
+  transition: color 0.15s;
+}
+.editor-pane.dim .doc > section.footnotes:has(.is-current) {
+  color: var(--wop-text);
+}
+
+/* Bubble, popovers, banners and tooltips. */
+.bubble {
+  display: flex;
+  gap: 2px;
+  padding: 4px;
+  background: var(--wop-surface-2);
+  border: 1px solid var(--wop-border);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgb(0 0 0 / 30%);
+  font: 13px var(--ui-font);
+}
+.bubble button {
+  padding: 2px 8px;
+  border: none;
+  background: none;
+}
+.bubble button[aria-pressed="true"] {
+  background: var(--wop-fill);
+  color: var(--wop-fill-text);
+}
+.bubble .sep {
+  width: 1px;
+  background: var(--wop-border);
+  margin: 2px 2px;
+}
+.popover-anchor {
+  position: relative;
+}
+.popover {
+  position: absolute;
+  z-index: 20;
+  display: grid;
+  gap: 8px;
+  min-width: 280px;
+  padding: 12px;
+  background: var(--wop-surface);
+  border: 1px solid var(--wop-border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 35%);
+  font: 13px var(--ui-font);
+}
+.popover label {
+  display: grid;
+  gap: 4px;
+}
+.popover input:not([type="radio"]):not([type="checkbox"]),
+.dialog input:not([type="radio"]):not([type="checkbox"]),
+.dialog select,
+.filter,
+.search-head input,
+.palette input {
+  font: inherit;
+  color: var(--wop-text);
+  background: var(--wop-bg);
+  border: 1px solid var(--wop-border);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+.popover .row,
+.dialog .row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.doc-settings {
+  right: 0;
+  top: calc(100% + 6px);
+}
+.doc-settings fieldset {
+  border: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.doc-settings label {
+  display: block;
+}
+.doc-settings .sizes {
+  display: flex;
+  gap: 10px;
+}
+.field-error {
+  color: var(--wop-text);
+  border-left: 3px solid var(--wop-highlight);
+  padding-left: 6px;
+  margin: 0;
+}
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: var(--wop-surface-2);
+  border-bottom: 1px solid var(--wop-border);
+}
+.banner span {
+  flex: 1;
+}
+.banner button {
+  padding: 3px 10px;
+}
+.tooltip {
+  position: absolute;
+  z-index: 30;
+  max-width: 360px;
+  padding: 6px 10px;
+  background: var(--wop-surface-2);
+  border: 1px solid var(--wop-border);
+  border-radius: 6px;
+  font: 13px/1.4 var(--ui-font);
+  pointer-events: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diff {
+  width: min(1100px, 96vw);
+}
+.diff-columns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin: 12px 0;
+}
+.diff-columns pre {
+  font:
+    12px/1.5 "JetBrains Mono",
+    monospace;
+  background: var(--wop-bg);
+  border: 1px solid var(--wop-border);
+  border-radius: 6px;
+  padding: 8px;
+  max-height: 60vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  margin: 0;
+}
+.diff-added {
+  background: color-mix(in oklab, var(--wop-fill) 45%, transparent);
+}
+.diff-removed {
+  background: color-mix(in oklab, var(--wop-highlight) 30%, transparent);
+  text-decoration: line-through;
+}
+.diff-pad {
+  background: var(--wop-surface);
+}

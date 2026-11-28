@@ -1,4 +1,6 @@
 @import "./theme/fonts.css";
+@import "./editor/editor.css";
+@import "./panels/projects/projects.css";
 
 /* Palette 1 (dark) until the theme controller runs, so there's no white flash. */
 :root {
@@ -138,9 +140,13 @@ button.primary {
 }
 .editor-area {
   flex: 1;
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
+}
+.shell.focus-mode {
+  grid-template-rows: auto 1fr;
 }
 .statusbar {
   display: flex;
@@ -158,6 +164,32 @@ button.primary {
   padding: 2px 8px;
   font-size: 12px;
 }
+.statusbar .counts {
+  color: var(--wop-text-muted);
+}
+.statusbar .notice {
+  color: var(--wop-text);
+  background: var(--wop-surface);
+  border-radius: 4px;
+  padding: 1px 8px;
+}
+.link-button {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--wop-link);
+  text-decoration: underline;
+}
+.focus-notice {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--wop-surface-2);
+  border: 1px solid var(--wop-border);
+  border-radius: 6px;
+  padding: 6px 12px;
+}
 .collapsed-tab {
   writing-mode: vertical-rl;
   border-radius: 0;
@@ -170,6 +202,7 @@ button.primary {
 .backdrop {
   position: fixed;
   inset: 0;
+  z-index: 50;
   background: rgb(0 0 0 / 50%);
   display: grid;
   place-items: center;
@@ -224,4 +257,123 @@ button.primary {
 .variants {
   display: flex;
   gap: 16px;
+}
+
+.dialog.small {
+  width: min(440px, 92vw);
+}
+.dialog > p,
+.dialog label {
+  margin: 12px 0;
+}
+.dialog label:not(.check) {
+  display: grid;
+  gap: 4px;
+}
+.tabs {
+  display: flex;
+  gap: 4px;
+  margin: 12px 0 4px;
+  border-bottom: 1px solid var(--wop-border);
+}
+.tabs button {
+  border: none;
+  border-radius: 6px 6px 0 0;
+  background: none;
+}
+.tabs button[aria-selected="true"] {
+  background: var(--wop-fill);
+  color: var(--wop-fill-text);
+}
+label.check {
+  display: block;
+  margin: 6px 0;
+}
+.presets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.presets fieldset {
+  border: 1px solid var(--wop-border);
+  border-radius: 8px;
+  display: grid;
+  gap: 6px;
+}
+.presets label {
+  margin: 0;
+  font-size: 12px;
+}
+.heading-sample {
+  padding: 8px 16px;
+  border: 1px solid var(--wop-border);
+  border-radius: 8px;
+  max-width: none;
+}
+
+.menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 200px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  background: var(--wop-surface-2);
+  border: 1px solid var(--wop-border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 35%);
+}
+.menu:focus {
+  outline: none;
+}
+.menu li {
+  padding: 5px 10px;
+  border-radius: 4px;
+  cursor: default;
+}
+.menu li.active {
+  background: var(--wop-fill);
+  color: var(--wop-fill-text);
+}
+.menu li[aria-disabled] {
+  color: var(--wop-text-muted);
+}
+.menu li.sep-before {
+  border-top: 1px solid var(--wop-border);
+  margin-top: 4px;
+}
+
+.backdrop.top {
+  place-items: start center;
+  padding-top: 12vh;
+}
+.palette {
+  width: min(560px, 92vw);
+  background: var(--wop-surface);
+  border: 1px solid var(--wop-border);
+  border-radius: 10px;
+  padding: 10px;
+  display: grid;
+  gap: 8px;
+}
+.palette ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 50vh;
+  overflow: auto;
+}
+.palette li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+.palette li.active {
+  background: var(--wop-fill);
+  color: var(--wop-fill-text);
+}
+.palette li.active .muted {
+  color: var(--wop-fill-text);
 }

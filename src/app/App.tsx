@@ -14,7 +14,6 @@ import { startThemeController } from "../theme/controller";
 import type { Variant } from "../theme/tokens";
 import { tauriWindowTheme } from "../theme/windowTheme";
 import { LibraryPicker } from "./LibraryPicker";
-import { SettingsDialog } from "./SettingsDialog";
 import { Shell } from "./Shell";
 
 let forwarding = false;
@@ -38,7 +37,6 @@ export function App() {
   const [fatal, setFatal] = useState<AppError | null>(null);
   const [library, setLibrary] = useState<LibraryInfo | null>(null);
   const [windowTheme, setWindowTheme] = useState<Variant>("dark");
-  const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => {
     if (!forwarding) {
@@ -94,18 +92,12 @@ export function App() {
         </p>
       ))}
       {library ? (
-        <Shell library={library} onOpenSettings={() => setSettingsOpen(true)} />
+        <Shell library={library} windowTheme={windowTheme} />
       ) : (
         <LibraryPicker
           defaultPath={boot.startup.default_library_path}
           initialError={boot.startup.library_error}
           onOpened={setLibrary}
-        />
-      )}
-      {settingsOpen && (
-        <SettingsDialog
-          windowTheme={windowTheme}
-          onClose={() => setSettingsOpen(false)}
         />
       )}
     </SettingsContext.Provider>

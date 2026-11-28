@@ -19,9 +19,11 @@ export function setSize(editor: Editor, size: SizeStep): boolean {
   ).run();
 }
 
-/** One step smaller (-1) or larger (+1), from the size at the start of the selection. */
+/**
+ * One step smaller (-1) or larger (+1), from the size at the start of the
+ * selection. With nothing selected it sets the size of what's typed next.
+ */
 export function stepSize(editor: Editor, delta: -1 | 1): boolean {
-  if (editor.state.selection.empty) return false;
   const i = SIZE_STEPS.indexOf(currentSize(editor));
   const next = Math.min(SIZE_STEPS.length - 1, Math.max(0, i + delta));
   if (next === i) return true;

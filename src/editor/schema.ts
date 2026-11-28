@@ -32,7 +32,11 @@ export interface SchemaOptions {
   autolink: () => boolean;
   openLink: (href: string) => void;
   onDepthLimit: () => void;
-  onConvertRaw: (pos: number, text: string) => void;
+  onConvertRaw: (
+    pos: number,
+    text: string,
+    editor: import("@tiptap/core").Editor,
+  ) => void;
 }
 
 export const noopOptions: SchemaOptions = {

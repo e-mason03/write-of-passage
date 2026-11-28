@@ -1,0 +1,167 @@
+/* The Projects panel (Phase 2 spec §4). */
+
+.panel[aria-label="Projects"] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.projects,
+.search-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 6px;
+  padding: 8px 0 0;
+}
+.projects-actions {
+  display: flex;
+  gap: 4px;
+  padding: 0 8px;
+}
+.projects-actions button {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.filter {
+  margin: 0 8px;
+}
+.tree-box {
+  flex: 1;
+  min-height: 0;
+}
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 100%;
+  padding-right: 8px;
+  cursor: default;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.tree-row .toggle {
+  width: 10px;
+  color: var(--wop-text-muted);
+  font-size: 10px;
+}
+.tree-row .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 1;
+}
+.tree-row .icon {
+  flex: none;
+  color: var(--wop-text-muted);
+}
+.tree-row.open {
+  background: var(--wop-fill);
+  color: var(--wop-fill-text);
+}
+.tree-row.open .icon,
+.tree-row.open .toggle,
+.tree-row.open .badge {
+  color: var(--wop-fill-text);
+}
+.tree-row.focused {
+  outline: 2px solid var(--wop-focus);
+  outline-offset: -2px;
+}
+.tree-row.drop-target {
+  background: var(--wop-surface-2);
+}
+.tree-row.kind-recent,
+.tree-row.kind-trash {
+  color: var(--wop-text-muted);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.tree-row.kind-trashed {
+  color: var(--wop-text-muted);
+}
+.tree-row .badge {
+  color: var(--wop-text-muted);
+  font-size: 11px;
+}
+.tree-row .rename {
+  flex: 1;
+  display: grid;
+}
+.tree-row .rename input {
+  font: inherit;
+  color: var(--wop-text);
+  background: var(--wop-bg);
+  border: 1px solid var(--wop-focus);
+  border-radius: 4px;
+  padding: 1px 4px;
+  width: 100%;
+}
+.tree-row .rename .field-error {
+  position: absolute;
+  margin-top: 26px;
+  z-index: 5;
+  background: var(--wop-surface-2);
+  white-space: normal;
+  font-size: 12px;
+  padding: 4px 6px;
+}
+[role="treeitem"]:focus-visible {
+  outline: none;
+}
+
+.search-head {
+  display: flex;
+  gap: 6px;
+  padding: 0 8px;
+}
+.search-head input {
+  flex: 1;
+  min-width: 0;
+}
+.results {
+  list-style: none;
+  margin: 0;
+  padding: 0 4px;
+  overflow: auto;
+}
+.results button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: none;
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+.results button.active,
+.results button:hover {
+  background: var(--wop-surface-2);
+}
+.results .title {
+  font-weight: 600;
+}
+.results .project {
+  font-size: 12px;
+}
+.results .snippet {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.results mark {
+  background: var(--wop-fill);
+  color: var(--wop-fill-text);
+  border-radius: 2px;
+}
+
+.move-targets {
+  border: 1px solid var(--wop-border);
+  border-radius: 6px;
+  max-height: 320px;
+  overflow: auto;
+  margin: 12px 0;
+}
+.move-targets label.check {
+  margin: 4px 0;
+}

@@ -1,0 +1,120 @@
+// What the window is showing: the open document, the tree, panels and notices.
+import { createContext, useContext } from "react";
+import { useStore } from "zustand";
+import { createStore } from "zustand/vanilla";
+import {
+  toAppError,
+  type Ipc,
+  type TrashItem,
+  type TreeNode,
+  type UnsavedMirror,
+} from "../lib/ipc";
+import type { SaveState } from "../editor/autosave";
+import { UndoStack } from "../library/undo";
+
+export interface EditorStatus {
+  words: number;
+  chars: number;
+  /** Words in the selection, when there is one. */
+  selectedWords: number | null;
+  save: SaveState;
+}
+
+export interface EditorHooks {
+  flush: () => Promise<boolean>;
+  renamed: (id: string, title: string, hash: string | null) => void;
+}
+
+export interface WorkspaceState {
+  tree: TreeNode[];
+  trash: TrashItem[];
+  openId: string | null;
+  /** A search to highlight in the document being opened. */
+  openQuery: string | null;
+  /** Whether opening moves the keyboard focus into the editor. */
+  openFocus: boolean;
+  /** Counts opens, so opening the open document again still highlights and focuses. */
+  openSeq: number;
+  selectedId: string | null;
+  focusMode: boolean;
+  searchOpen: boolean;
+  quickOpen: boolean;
+  settings: {
+    tab: "appearance" | "editor" | "headings";
+    projectId: string | null;
+  } | null;
+  notice: { text: string; detail?: string } | null;
+  status: EditorStatus | null;
+  /** Unsaved changes from the last session, to put back in the editor. */
+  restore: UnsavedMirror | null;
+  /** Set by the editor so tree operations can save it or tell it about a rename. */
+  editorHooks: EditorHooks | null;
+  undo: UndoStack;
+  refresh: () => Promise<void>;
+  open: (id: string | null, query?: string | null, focus?: boolean) => void;
+  notify: (text: string, detail?: string) => void;
+  set: (patch: Partial<WorkspaceState>) => void;
+}
+
+const NOTICE_MS = 5000;
+
+export function createWorkspace(ipc: Ipc) {
+  let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+  return createStore<WorkspaceState>((set, get) => ({
+    tree: [],
+    trash: [],
+    openId: null,
+    openQuery: null,
+    openFocus: true,
+    openSeq: 0,
+    selectedId: null,
+    focusMode: false,
+    searchOpen: false,
+    quickOpen: false,
+    settings: null,
+    notice: null,
+    status: null,
+    restore: null,
+    editorHooks: null,
+    undo: new UndoStack(),
+    refresh: async () => {
+      try {
+        const [tree, trash] = await Promise.all([
+          ipc.libraryTree(),
+          ipc.trashList(),
+        ]);
+        set({ tree, trash });
+      } catch (e) {
+        get().notify(toAppError(e).message);
+      }
+    },
+    open: (id, query = null, focus = true) =>
+      set({
+        openId: id,
+        openQuery: query,
+        openFocus: focus,
+        openSeq: get().openSeq + 1,
+        selectedId: id ?? get().selectedId,
+      }),
+    notify: (text, detail) => {
+      if (noticeTimer) clearTimeout(noticeTimer);
+      set({ notice: { text, detail } });
+      noticeTimer = setTimeout(() => set({ notice: null }), NOTICE_MS);
+    },
+    set: (patch) => set(patch),
+  }));
+}
+
+export type WorkspaceApi = ReturnType<typeof createWorkspace>;
+
+export const WorkspaceContext = createContext<WorkspaceApi | null>(null);
+
+export function useWorkspaceApi(): WorkspaceApi {
+  const ws = useContext(WorkspaceContext);
+  if (!ws) throw new Error("useWorkspace needs a WorkspaceContext provider");
+  return ws;
+}
+
+export function useWorkspace<T>(select: (s: WorkspaceState) => T): T {
+  return useStore(useWorkspaceApi(), select);
+}

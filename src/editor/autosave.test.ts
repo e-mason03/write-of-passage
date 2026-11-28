@@ -139,6 +139,17 @@ describe("Autosaver", () => {
     expect(save).toHaveBeenCalledTimes(2);
   });
 
+  it("waits while paused", async () => {
+    const { a, save } = setup();
+    a.changed();
+    a.pause();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(save).not.toHaveBeenCalled();
+    a.resume();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
   it("does nothing after dispose", async () => {
     const { a, save } = setup();
     a.changed();

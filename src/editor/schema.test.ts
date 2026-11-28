@@ -427,6 +427,19 @@ describe("formatting commands", () => {
     expect(sizeOf()).toBe("small");
   });
 
+  it("changes the size of what's typed next when nothing is selected", () => {
+    editor = makeEditor(doc(p("")));
+    editor.commands.setTextSelection(1);
+    editor.press("Mod-]");
+    editor.type("big");
+    editor.press("Mod-[");
+    editor.type(" plain");
+    expect(ast(editor).blocks[0]).toEqual({
+      type: "paragraph",
+      inlines: [t("big", { size: "large" }), t(" plain")],
+    });
+  });
+
   it("adds an attribution to a quote and leaves it with Enter", () => {
     editor = makeEditor(doc({ type: "blockquote", content: [p("Words")] }));
     editor.commands.setTextSelection(3);

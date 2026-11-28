@@ -65,6 +65,12 @@ export class Autosaver {
     }
   }
 
+  /** Stops saving until `resume`, while the user settles a change made on disk. */
+  pause(): void {
+    this.paused = true;
+    this.clearTimers();
+  }
+
   /** Starts saving again after a conflict was settled. */
   resume(): void {
     this.paused = false;

@@ -4,7 +4,11 @@ import { Node } from "@tiptap/core";
 
 export interface RawBlockOptions {
   /** Called with the block's position and text when the user asks to convert it. */
-  onConvert: (pos: number, text: string) => void;
+  onConvert: (
+    pos: number,
+    text: string,
+    editor: import("@tiptap/core").Editor,
+  ) => void;
 }
 
 export const RawBlock = Node.create<RawBlockOptions>({
@@ -94,7 +98,7 @@ export const RawBlock = Node.create<RawBlockOptions>({
       });
       convert.addEventListener("click", () => {
         const pos = getPos();
-        if (typeof pos === "number") onConvert(pos, current.attrs.text);
+        if (typeof pos === "number") onConvert(pos, current.attrs.text, editor);
       });
       return {
         dom,
