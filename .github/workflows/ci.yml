@@ -50,6 +50,8 @@ jobs:
           workspaces: src-tauri
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+      - name: Index rebuild budget (2,000 documents in under 3 s)
+        run: pnpm test:budget
 
   build:
     runs-on: ubuntu-26.04

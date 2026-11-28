@@ -46,6 +46,7 @@ Only these extensions are registered. Anything not registered can't be pasted or
 | ext | `history`, `placeholder`, `dropcursor`, `gapcursor` | TipTap | — |
 | ext | `smartQuotes` | Custom input rules (not TipTap Typography, which also turns `->` into arrows and so on) | Stored as Unicode “ ” ‘ ’ |
 
+- **AST mapping:** `src/storage/prosemirror.ts` (written in Phase 1) converts between the AST and this schema's JSON, and fixes the attribute names: `heading.level`, `orderedList.start`, `rawBlock.text`, `footnoteRef.fid`, `footnote.id`, `link.href`, and `size.size` (`sm`, `lg` or `xl`). A `footnote` holds inline content directly, and the `footnotes` node is left out when there are none. If the schema needs different names, change the mapping and its tests with it.
 - **Footnotes:** first evaluate the community package `tiptap-footnotes`. If its model doesn't fit the AST (a single trailing list with stable ids), write a custom one of about 300 lines.
 - **Paste handling:**
   - HTML from other apps is passed through the schema, so unsupported formatting is dropped and the text kept.

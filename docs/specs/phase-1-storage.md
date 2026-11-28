@@ -38,6 +38,7 @@ The model is defined in Rust (`src-tauri/src/storage/ast.rs`) and mirrored in Ty
 
 ```text
 Document   { meta: Meta, blocks: Vec<Block>, footnotes: Vec<Footnote> }
+DocBody    { blocks: Vec<Block>, footnotes: Vec<Footnote> }   // a Document without its front matter
 
 Block      = Paragraph   { inlines }
            | Heading     { level: 1..=3, inlines }
@@ -64,14 +65,14 @@ Footnote   { id: FootnoteId, inlines }             // one paragraph per footnote
 - **A link is a mark,** like bold, so it maps directly onto ProseMirror's link mark. One link is a sequence of adjacent runs with the same `href`. They may differ in bold, italic or size.
 - `FootnoteId` is internal and stable while the document is open. File labels are renumbered to `1..n` when serialized (§5.3).
 - Blockquotes contain only paragraphs, at least one, plus the optional attribution. A quote containing anything else, including a list, becomes `Raw`, and so does a quote that would be only an attribution (`> — Name` on its own), because the editor needs at least one paragraph.
-- **List items** hold one line of inline content (all marks, links, footnote references and hard breaks allowed) plus at most one nested list. A nested list can be either kind, so a numbered list inside a bulleted one is allowed.
+- **List items** hold one line of inline content (all marks, links, footnote references and hard breaks allowed) plus at most one nested list. A nested list can be either kind, so a numbered list inside a bulleted one is allowed. An item needs some text, so an item holding only a nested list is `Raw` when read (§4.5).
 
 ## 4. File format
 
 ### 4.1 Encoding and layout
 
 - UTF-8 without a byte-order mark, LF line endings, and exactly one trailing newline.
-- Front matter first, then the body, with one blank line between blocks.
+- Front matter first, then a blank line, then the body, with one blank line between blocks.
 - No hard wrapping: each paragraph is one line, and hard breaks are written as `\` followed by a newline.
 
 ### 4.2 Front matter
@@ -89,7 +90,8 @@ last_device: 3f0b…      # device_id of the last writer (plan §4, v2 sync)
 
 - **Known keys** are written in exactly the order above.
 - **Unknown keys** (for example `tags:` added by another tool) are kept after the known ones, in their original order, using an order-preserving YAML map (`serde_yaml_ng` or `yaml-rust2`). Their formatting may be normalized the first time the app saves the file.
-- **Invalid values** (`size: 17`, an unknown font) are kept as they are in the file. The editor falls back to the default and shows a small notice.
+- **Invalid values** (`size: 17`, an unknown font) are kept as they are in the file. The editor falls back to the default and shows a small notice. A known key whose value has the wrong type (`size: big`, a list as `title`) is kept, as source text, with the unknown keys.
+- **Front matter that isn't a valid YAML mapping** is treated as part of the body, so it ends up in `Raw` blocks. The scan then adds a new front matter block with an id above it (§7.3).
 - **`title`** is the display name. When the app renames a document, it renames the file to match (§7.2). If `title` is missing, the file name without `.md` is used.
 
 ### 4.3 Body syntax (the closed set)
@@ -116,6 +118,7 @@ last_device: 3f0b…      # device_id of the last writer (plan §4, v2 sync)
 Anything outside this set becomes a `Raw` block holding the exact source text of that block. This includes:
 
 - images, code, tables, HTML, setext headings, H4–H6, multi-paragraph footnotes, and spans with any other class;
+- a paragraph, quote or list item that continues onto a second line without a hard break (a soft line break, as in hand-wrapped text), because each paragraph is one line;
 - the link forms in §4.4 and the list forms in §4.5 that aren't supported.
 
 Raw blocks are written back byte for byte.
@@ -166,7 +169,7 @@ A failed check doesn't block saving. The paragraph is simply kept as raw text, l
 | `*` or `+` bullets | `-` | One canonical bullet |
 | `1)` numbering | `1.` | One canonical delimiter |
 | Numbers out of sequence (`1. 1. 1.` or `1. 5. 2.`) | Counting up from the first number (`1. 2. 3.`) | Only the start number has meaning in CommonMark; the rest are cosmetic |
-| A loose list | A tight list | The editor has no separate "loose" style; both look the same in the app |
+| A loose list | A tight list (except before a nested numbered list that doesn't start at 1, §5.2 rule 6) | The editor has no separate "loose" style; both look the same in the app |
 | Two lists of the same kind next to each other | One list | Markdown can only keep them apart by changing the marker, which isn't canonical |
 
 **Forms that make the whole top-level list `Raw`:**
@@ -176,6 +179,7 @@ A failed check doesn't block saving. The paragraph is simply kept as raw text, l
 | An item with more than one paragraph, or containing a heading, quote, code block or any other block | List items hold one line of content |
 | An item with two or more nested lists, or a nested list followed by more text | Items hold one paragraph then one nested list |
 | Nesting deeper than 4 levels | Kept readable, and matches what the editor allows |
+| An item with no text, holding only a nested list | List items hold one line of content. If the editor produces one, its nested items move up a level on save |
 | A task list item (`- [ ] item`, `- [x] item`) | No checkbox element in the editor. `ENABLE_TASKLISTS` is turned on only so these are recognised and kept as `Raw`, instead of having their brackets escaped. |
 | An empty item | Can't be represented in the editor |
 
@@ -191,23 +195,28 @@ The parser is built on `pulldown-cmark` with `ENABLE_FOOTNOTES` and `ENABLE_TASK
 2. Run pulldown-cmark with offsets turned on. For each top-level block, either map it to an AST block or, if it contains any unsupported event, capture `source[range]` as `Raw`.
    - **Link events:** a `Link` event with link type `Inline`, `Autolink` or `Email`, an empty title, and an `href` that passes the §4.4 check becomes a link mark on every run inside it.
    - **Everything else makes the paragraph `Raw`:** `Reference`, `Collapsed` and `Shortcut` link types, any link with a title, an invalid `href`, an empty link, and any `Image` event.
-   - **Gap check:** pulldown-cmark emits no event for link reference definitions (`[ref]: https://…`), so taking text only from block ranges would silently lose them. After mapping, every non-whitespace byte of the body must belong to some block's source range. Any byte that doesn't is kept, with the text around it, as a `Raw` block at its position. The same check also catches any other construct that produces no events.
+   - **Gap check:** pulldown-cmark emits no event for link reference definitions (`[ref]: https://…`), so taking text only from block ranges would silently lose them. After mapping, every non-whitespace byte of the body must belong to some block's source range. Any byte that doesn't is kept, with the text around it, as a `Raw` block at its position (one block per run of non-blank lines). The same check also catches any other construct that produces no events.
+   - **The gap check also runs inside each block,** because a definition inside a quote or list item produces no events either. Inside a block, every byte not covered by an inline event must be whitespace, a backslash (escapes) or one of the block's markers (`#`, `>`, or `-` `*` `+` `.` `)` and digits for lists). Anything else makes the block `Raw`.
 3. **Size spans:** pulldown-cmark doesn't know the `[…]{.size-x}` syntax. Without a matching link definition it emits plain text. A post-pass over each block's inline events looks for a `[` text event, then any inline events, then a text event starting with `]{.size-sm}`, `]{.size-lg}` or `]{.size-xl}` at the same nesting depth. It applies the size mark to the runs in between. Spans can't be nested, and an unmatched or invalid span makes the paragraph `Raw`.
 4. **Attribution:** in a quote, a last paragraph whose **source text** starts with `— ` (the U+2014 character itself, then a space) becomes `attribution`. The check is on the source, not the decoded text, so an escaped dash (§5.2 rule 3) stays an ordinary paragraph.
 5. **Marks:** nested emphasis and links are flattened into runs with mark sets. Adjacent runs with identical marks are merged.
 6. **Links that touch:** two links with the same `href` become one link when parsed if they're next to each other in the file (`[a](u)[b](u)`), or separated only by size-span markup (`[a](u)[[b](u)]{.size-lg}`). This is the only way two links can merge, and the canonical output never writes links next to each other with the same `href`, so P1 still holds.
 7. **Lists:** `Start(List(first_number))` and `Start(Item)` events build `List` and `ListItem`, recording the nesting depth. pulldown-cmark wraps item content in `Paragraph` events only for loose lists, so the mapper accepts item content either with or without a single `Paragraph` wrapper. Any unsupported form in §4.5, or a `TaskListMarker` event, makes the whole top-level list `Raw`, captured from the outermost list's source range. Adjacent top-level lists of the same kind are then merged.
+8. **Duplicate footnote definitions:** references go to the first definition, as in CommonMark. Later definitions with the same label become unreferenced footnotes, so their text is kept and the editor flags them.
 
-**Fallback:** if the post-pass in step 3 proves brittle, replace the inline layer with a small hand-written parser for the closed inline grammar. Block splitting stays with pulldown-cmark. This decision is made by week 2 of the phase.
+**Fallback (decided):** the post-pass holds up, so there's no hand-written inline parser. pulldown-cmark emits each unescaped `[` and `]` as a text event of its own, and the text event of an escaped bracket starts after its backslash, so a real bracket is one whose source byte is `[` or `]` with an even number of backslashes before it.
 
 ### 5.2 Serializer rules (canonical output)
 
 1. **Marks nest in a fixed order,** outermost first: size, then link, then bold, then italic. For example: `[[**word**](https://x.com)]{.size-lg}`.
    - If a link covers text with more than one size, it's written as one link per size segment, each inside its own size span. These are the only touching links with the same `href` the serializer ever writes, and step 6 of the parser merges them back into one link.
    - A footnote reference or hard break inside a link ends that link before it and starts a new one after it, with the same `href`. They aren't adjacent, so they stay separate, and the AST round-trips unchanged.
+   - **A footnote reference can't be written straight before a link or size span:** `[^1][a](u)` and `[^1][a]{.size-lg}` read as a reference link, and the footnote is lost. So a reference right before a link or span moves to just after it. (This also applies to the split link above: `[a](u)[^1][b](u)` is written `[ab](u)[^1]`.)
+   - **When CommonMark can't express bold or italic,** for example `**a.**b` (a closing `**` after punctuation and before a letter) or bold and italic that overlap inside a word, the serializer notices, because it parses each inline run it writes and compares the marks. It then simplifies them: first by moving punctuation at the inside edge of the mark outside it (`**a**.b`), then by dropping bold and italic from one segment at a time until the run reads back correctly. The words are always kept. Ordinary prose (`un**believ**able`, `**Hello.** Next`, `*“Quoted”*`) needs no simplifying.
 2. **Whitespace at a mark boundary goes outside the mark.** For example, `**word **` is written as `**word** `. This avoids CommonMark flanking problems.
 3. **Escaping in text:** `\`, `*`, `_`, `` ` ``, `[`, `]`, `<` and `&` are always escaped with a backslash, so text such as `&copy;` is never read back as an entity. These characters are escaped at the start of a line: `#`, `>`, `-`, `+`, `=`, `|`, `~`, and a digit run followed by `.` or `)`.
    - In a quote, a paragraph that isn't the attribution but starts with `— ` has its dash written as `&#x2014;`. A backslash can't escape it, because CommonMark escapes only ASCII punctuation.
+   - Also escaped: `!` before a `[` that opens a link, span or footnote reference (it would start an image); `^` straight after an opening `[` (`[\^1]{.size-sm}` would otherwise be a footnote reference); `(` straight after a footnote reference (`[^1](x)` is a link); `:` after a footnote reference at the start of a line (`[^1]:` is a definition); and the trailing `#` run of a heading that would read as a closing sequence (`## Item \#`).
 4. **Footnote numbering:** references are numbered `1..n` in order of first appearance. Definitions are written in the same order. Footnotes that are never referenced come after the referenced ones, in their existing order, and the editor flags them.
 5. **Link syntax:**
    - **Autolink form** `<…>` is used when the link's text is exactly its `href` (or, for `mailto:`, exactly the address after `mailto:`), the text has no bold or italic, and the `href` contains no space, `<` or `>`. Otherwise the inline form `[text](destination)` is used.
@@ -220,14 +229,16 @@ The parser is built on `pulldown-cmark` with `ENABLE_FOOTNOTES` and `ENABLE_TASK
    - **Indentation:** nested lists, and the continuation line after a hard break, are indented to the parent item's text column, which depends on the width of its marker (`- ` is 2, `9. ` is 3, `10. ` is 4).
    - **Escaping:** the start of each item's text gets the same line-start escaping as rule 3. An item reading `- 2026. A year` therefore becomes `- 2026\. A year`.
    - **A list can't be written straight after another list of the same kind,** because they'd merge. The parser has already merged them (§5.1 step 7), and the editor merges them too (Phase 2).
-7. **Empty paragraphs** can't be represented in Markdown and are dropped. Runs of blank lines are reduced to one. **Leading and trailing whitespace** in a paragraph, heading, list item, footnote or attribution is trimmed, because CommonMark ignores it anyway. Together with the list normalizations in §4.5, these are the only intended normalizations, and they're documented in the user guide.
+   - **A nested numbered list that doesn't start at 1** is written after a blank line, because CommonMark only lets a list starting at 1 interrupt the item's text. That makes the list loose in the file, which reads back the same.
+7. **Empty paragraphs** can't be represented in Markdown and are dropped. Runs of blank lines are reduced to one. **Leading and trailing whitespace** in a paragraph, heading, list item, footnote or attribution is trimmed, because CommonMark ignores it anyway, and so are spaces next to a hard break. Hard breaks in headings become spaces, and line breaks inside text become spaces. Together with the list normalizations in §4.5 and the simplifications in rules 1 and 8, these are the only intended normalizations, and they're documented in the user guide.
+8. **Raw text that runs to the end of the document** (an unclosed code fence or HTML comment) would swallow whatever is written after it. An unclosed fence gets its closing fence when anything follows it, and footnote definitions are written before a last raw block that still runs to the end. A body with no front matter that would itself read as front matter (`---` … `---` at the top) gets an empty front matter block. CRLF line endings and a byte-order mark are removed.
 
 ### 5.3 Round-trip guarantees (the tests enforce these)
 
 | Property | Meaning |
 |---|---|
 | **P1 (stable)** | `serialize(parse(serialize(doc))) == serialize(doc)` for every AST `doc` |
-| **P2 (faithful)** | `parse(serialize(doc)) ≅ doc`, where `≅` ignores the dropped empty paragraphs, trimmed leading and trailing whitespace, footnote renumbering and merging of adjacent same-kind lists from §4.5 and §5.2 |
+| **P2 (faithful)** | `parse(serialize(doc)) ≅ doc`, where `≅` ignores the normalizations in §4.5 and §5.2: dropped empty paragraphs, trimmed whitespace, footnote renumbering, merged adjacent same-kind lists, and moved footnote references. Where emphasis had to be simplified (§5.2 rule 1), only the text is compared |
 | **P3 (canonical files untouched)** | For a file `f` already in canonical form, `serialize(parse(f)) == f`, byte for byte |
 | **P4 (raw preserved)** | The source text of every `Raw` block appears unchanged in the output |
 
@@ -274,6 +285,7 @@ The **no-op save rule** gives the plan's "byte-identical" guarantee even for non
 
 - On scan, a `.md` file with no `id` is given one, written into its front matter with the safe-write routine. Only the `id:` line is inserted (creating the front matter if there is none). The body and the other keys are never rewritten.
 - If two files have the same `id` (for example a copy made in the file manager), the one whose path matches the index keeps it. If neither does, the file with the older creation time keeps it (from `statx`, where the file system records it), and otherwise the one whose path sorts first. The other file gets a new id, and the event is logged.
+- A file at an indexed path that has lost its id (for example, an outside editor dropped the front matter) gets that path's indexed id back, unless another file has it.
 - The library folder belongs to the app, so adding ids is acceptable. The user guide says so.
 
 ### 7.4 SQLite index
@@ -301,8 +313,13 @@ CREATE INDEX nodes_parent ON nodes(parent_id, sort_index);
 
 CREATE VIRTUAL TABLE doc_text USING fts5(id UNINDEXED, title, body, tokenize = 'unicode61 remove_diacritics 2');
 
+-- id is unindexed in doc_text, so rows are found through their rowid.
+CREATE TABLE doc_rowid (id TEXT PRIMARY KEY, fts_rowid INTEGER NOT NULL);
+
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 ```
+
+Without `doc_rowid`, replacing a document's text needs `DELETE FROM doc_text WHERE id = ?`, which scans every document's text, so a 2,000-document rebuild took 15 seconds instead of under 1.
 
 ### 7.5 Scanning
 
@@ -312,11 +329,11 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 
 ### 7.6 File watcher
 
-- The watcher uses `notify` (inotify) on the whole library, recursively, with a 300 ms debounce.
-- **`.wop/` and temporary files are excluded by the watcher itself,** not just by the scanner, so writes to history, logs and the SQLite WAL produce no events. (v2 sync will watch `.wop/log/` separately.)
+- The watcher uses `notify` (inotify) on the whole library, recursively, with a 300 ms debounce. After the debounce it runs a fast scan (§7.5), which also finds what changed.
+- **`.wop/` and temporary files are excluded by the watcher itself,** not just by the scanner, so writes to history, logs and the SQLite WAL produce no events. To do this, it watches the library root without recursion and each project folder recursively, adding a watch when a project folder is created. (v2 sync will watch `.wop/log/` separately.)
 - **Own writes are ignored:** the backend remembers the hash of each file it writes. An event for a file whose current hash matches is ignored.
 - **Other changes** update the index and emit the events below.
-- **Large libraries:** inotify has a per-user watch limit (`fs.inotify.max_user_watches`). If the app hits it, it falls back to polling every 5 seconds and shows a notice explaining how to raise the limit.
+- **Large libraries:** inotify has a per-user watch limit (`fs.inotify.max_user_watches`). If the app hits it, it falls back to polling every 5 seconds and shows a notice explaining how to raise the limit (the `library://watch-polling` event, §9).
 
 ## 8. Word counting
 
@@ -333,15 +350,15 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 | Command | Input | Output | Notes |
 |---|---|---|---|
 | `library_tree` | — | `TreeNode[]` (nested) | Read from the index |
-| `doc_load` | `id` | `{ meta, ast, hash, word_count }` | `hash` is the content hash at load time |
-| `doc_save` | `id, meta, ast, base_hash, dirty` | `{ hash, word_count, written: bool }` | See below |
+| `doc_load` | `id` | `{ meta, ast, hash, word_count }` | `ast` is a `DocBody`; `hash` is the content hash at load time |
+| `doc_save` | `id, meta, ast, base_hash, dirty` | `{ hash, word_count, written: bool }` | See below. From the frontend the arguments are camelCase (`baseHash`), as Tauri expects |
 | `doc_create` | `parent_id, title` | `TreeNode` | Writes a new file with an id and defaults |
 | `search` | `query, limit` | `{ id, title, snippet }[]` | FTS5 `MATCH`, using `snippet()` |
 | `index_rebuild` | — | `{ documents, ms }` | |
 
 **What `doc_save` does:**
 
-1. If `dirty` is false, return `written: false` without serializing. Otherwise serialize the AST, and if the result equals the current file bytes, also return `written: false`.
+1. If `dirty` is false, return `written: false` without serializing. Otherwise serialize the AST (with the `meta` as given), and if the result equals the current file bytes, also return `written: false`.
 2. If the current file hash differs from `base_hash`, fail with `doc-conflict` and include the disk version. Phase 2 shows the conflict prompt.
 3. Otherwise, do a safe write, update the index, set `last_device`, and call `on_document_saved(old_text, new_text)`. That hook does nothing until Phase 4.
 
@@ -350,6 +367,9 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 - `library://changed { node_ids }` — the tree or counts changed.
 - `doc://changed-on-disk { id, hash }` — a document changed outside the app.
 - `doc://removed { id }` — a document was removed outside the app.
+- `library://watch-polling {}` — the inotify watch limit was hit and the watcher now polls (§7.6).
+
+**Errors** (Phase 0 §3.1): `library-not-open`, `doc-not-found`, `doc-conflict` (its `detail` is the disk version, shaped like `doc_load`'s output) and `name-invalid` (a title `sanitize` rejects).
 
 ## 10. Testing
 
@@ -397,4 +417,4 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 
 ## 13. Open questions
 
-- Whether the pulldown-cmark post-pass for size spans (§5.1 step 3) holds up, or a hand-written inline parser is needed (§5.1 "Fallback"). Decide by week 2 of the phase.
+None. The size-span question was settled during the phase: the pulldown-cmark post-pass holds up (§5.1 "Fallback").

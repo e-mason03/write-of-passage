@@ -123,7 +123,17 @@ In a development profile the closed-app backup timer can't be turned on, because
 | `pnpm format` | Format all TypeScript and Rust code |
 | `pnpm test` | Frontend unit tests (Vitest) and backend tests (`cargo test`) (`pnpm test:web` or `pnpm test:rust` for one half) |
 | `pnpm test:e2e` | End-to-end tests with WebdriverIO and `tauri-driver` (see below) |
+| `pnpm test:budget` | Checks that rebuilding the index of 2,000 documents takes under 3 seconds (release build) |
 | `pnpm tauri build` | Build release packages |
+
+### Storage tests
+
+The Markdown round-trip tests live in `src-tauri/tests/`, with fixtures in `tests/fixtures/`:
+
+- **Golden files** (`tests/fixtures/markdown/*/`): each `input.md` must serialize to `expected.md`. After an intended format change, run `UPDATE_GOLDEN=1 cargo test --test storage_golden` in `src-tauri/` and review every changed `expected.md` before committing.
+- **Properties:** `storage_properties` checks 10,000 generated documents by default. Set `PROPTEST_CASES` for more; the weekly workflow runs 1,000,000.
+- **Fuzzing:** `cargo +nightly fuzz run parse` in `src-tauri/` (needs `cargo install cargo-fuzz`). The weekly workflow runs it for 10 minutes.
+- **TypeScript bindings:** `src/storage/ast.ts` is generated from the Rust AST. After changing `ast.rs`, run `UPDATE_BINDINGS=1 cargo test bindings` in `src-tauri/`.
 
 ### End-to-end tests
 
