@@ -353,7 +353,7 @@ Without `doc_rowid`, replacing a document's text needs `DELETE FROM doc_text WHE
 | `doc_load` | `id` | `{ meta, ast, hash, word_count }` | `ast` is a `DocBody`; `hash` is the content hash at load time |
 | `doc_save` | `id, meta, ast, base_hash, dirty` | `{ hash, word_count, written: bool }` | See below. From the frontend the arguments are camelCase (`baseHash`), as Tauri expects |
 | `doc_create` | `parent_id, title` | `TreeNode` | Writes a new file with an id and defaults |
-| `search` | `query, limit` | `{ id, title, snippet }[]` | FTS5 `MATCH`, using `snippet()` |
+| `search` | `query, limit` | `{ id, title, project_id, snippet }[]` | FTS5 `MATCH`, using `snippet()`. Matches are wrapped in U+E000 and U+E001 (from Phase 2) |
 | `index_rebuild` | — | `{ documents, ms }` | |
 
 **What `doc_save` does:**

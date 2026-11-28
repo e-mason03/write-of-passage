@@ -68,7 +68,7 @@ Only these extensions are registered. Anything not registered can't be pasted or
 | Bold / Italic | Ctrl+B / Ctrl+I |
 | Paragraph / H1 / H2 / H3 | Ctrl+Alt+0 / 1 / 2 / 3 |
 | Quote | Ctrl+Shift+Q (inside a quote, Enter on an empty line leaves it; Ctrl+Shift+A adds an attribution) |
-| Size smaller / larger | Ctrl+[ / Ctrl+] (steps through S, N, L, XL) |
+| Size smaller / larger | Ctrl+[ / Ctrl+] (steps through S, N, L, XL; with nothing selected, sets the size of what's typed next) |
 | Add or edit link | Ctrl+K |
 | Open link under cursor | Ctrl+Enter, or Ctrl+click |
 | Bulleted / numbered list | Ctrl+Shift+8 / Ctrl+Shift+7 (also typing `- ` or `1. ` at the start of a paragraph) |
@@ -198,6 +198,9 @@ Each operation is a backend command that updates the files first, then the index
 | Reveal in file manager | `node_reveal(id)` | `tauri-plugin-opener`'s reveal-in-dir; falls back to `xdg-open` on the parent folder |
 
 - **Undo:** the last tree operation can be undone with Ctrl+Z while the tree has focus. The undo stack keeps up to 20 operations for the session.
+- **Context menu:** New document, New folder, Rename, Duplicate, Move to…, Reveal in file manager, Heading styles… (projects) and Delete. "Move to…" lists the folders a node can go to, so moving works without a mouse.
+- **Keyboard:** Enter opens a document and moves into the editor (a click opens it and keeps the focus in the tree), F2 renames, Delete moves to Trash, Ctrl+D duplicates, Alt+Up and Alt+Down reorder (Manual sort only), and Shift+F10 or the Menu key opens the context menu.
+- **Other commands added in this phase:** `trash_list`, `trash_restore`, `trash_delete`, `trash_empty`, `project_presets_get` and `project_presets_set`, `link_open` (checks the scheme again, then uses the opener), `doc_markdown` (canonical Markdown for the Compare view), `raw_to_paragraphs` ("Convert to paragraph"), and `unsaved_write`, `unsaved_list` and `unsaved_discard` (the mirror in §2.6).
 
 ### 4.3 Trash
 

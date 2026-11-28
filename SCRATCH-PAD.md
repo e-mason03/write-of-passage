@@ -14,11 +14,21 @@ A running log of important project discoveries, improvements, and ideas.
   - A body opening with `---` … `---` read back as front matter.
   - A duplicate footnote definition kept as `Raw` became the first definition on the next read, once the real one moved to the end.
 
+- **Found while building Phase 2:**
+  - SQLite enforces the index's `parent_id` foreign key (rusqlite's bundled build turns foreign keys on). Rows are inserted in `rel_path` order, so a trashed document (under `.wop/trash/`) came before its parent, and a trashed item can outlive its parent. `Index::sync` now defers the check to commit, and the scan clears the parent of trashed rows whose parent is gone.
+  - Modals rendered inside the Projects panel were painted over by the editor, whose scroll area is positioned and comes later in the page. Dialogs, menus and the quick-open palette now render through a portal on `<body>`, with a z-index.
+  - Creating a document opened it at once, and the editor took the focus from the tree's rename box, so the default name was submitted. A new document now opens once its name is set.
+  - ProseMirror's `liftListItem` merges the selected items into one before lifting, which list items with a single paragraph can't hold, and `wrapInList` can't put two paragraphs in one item. "Paragraph" on several list items lifts them one at a time (one undo step), and the list shortcuts wrap each paragraph on its own and let the merge plugin join them.
+  - Splitting a quote paragraph picked `attribution` as the next block, because the content expression allows it there. Enter in a quote splits into a paragraph explicitly.
+  - Deleting the last footnote left an empty, id-less footnote, because ProseMirror refills a list that can't be empty. The whole list goes instead.
+
 ## Performance & Efficiency
 
 <!-- Document performance improvements and optimization opportunities. -->
 
 - **FTS5 has no index on `UNINDEXED` columns,** so `DELETE FROM doc_text WHERE id = ?` scans every document's text. Replacing each document's text that way made a 2,000-document rebuild take 15 s. A `doc_rowid` table (id → FTS rowid) brings it to about 0.9 s on a 12-thread laptop (0.3 s parsing in parallel, 0.6 s writing the index).
+
+- **Phase 2 budgets, measured in the debug build under Xvfb:** opening a 100,000-word document takes about 0.7 s, and the 95th-percentile keystroke (transaction, DOM update and forced layout) in a 50,000-word document is about 6 ms. The release build should do better.
 
 ## Potential Features
 
@@ -35,6 +45,8 @@ A running log of important project discoveries, improvements, and ideas.
 - S3 or WebDAV backup targets.
 - Tell the user when a save had to simplify bold or italic (`serialize_report` already returns this), so it isn't silent.
 - Show the unreferenced footnotes the parser creates from duplicate definitions, with an option to delete them.
+- Reopen the last document on launch. Phase 2 starts with nothing open.
+- A "restart numbering" alternative for lists, if users ask: today it takes a paragraph between two lists (Phase 2 §2.4).
 - v2: macOS and Windows, multi-device sync (maybe a CRDT layer later), and images in documents.
 
 ## Technical Discoveries
@@ -71,6 +83,20 @@ A running log of important project discoveries, improvements, and ideas.
 - **Hand-wrapped Markdown becomes `Raw`.** A soft line break isn't in the closed format and the spec lists no normalization for it, so a paragraph wrapped at 80 columns by another editor is kept as raw text. Joining lines with spaces would be a reasonable normalization if users ask for it.
 - **ICU and UAX #29 disagree on Chinese, Japanese and Thai words.** `Intl.Segmenter` uses dictionaries (我们 is one word); Rust's `unicode-segmentation` counts each Han character and Hiragana character, and Thai per grapheme. The TypeScript counter re-splits word segments in those scripts to match Rust, and the shared fixtures cover it.
 - **notify's inotify backend watches `.wop/` too if the root is watched recursively.** The watcher watches the root without recursion and each project folder recursively instead, adding a watch when a project folder appears.
+- **`tiptap-footnotes` (4.0.1) doesn't fit the AST,** so footnotes are a custom extension (`src/editor/extensions/footnotes.ts`). Its footnotes hold `paragraph+` (ours hold one paragraph of inline content), it deletes unreferenced footnotes straight away without asking, and it writes `referenceNumber` attributes into the document on every renumber, which would set the dirty flag on a document that was only opened.
+- **Footnote sync and list merging skip transactions marked `preventUpdate`**, which is how a document is loaded, so opening a file never changes it (the no-op save rule, Phase 1 §5.3).
+- **TipTap's autolink can't make the linking its own undo step,** because appended transactions join the typing's history event. Automatic linking is a `handleTextInput` handler that dispatches the link in a transaction of its own, after `closeHistory`.
+- **TipTap's `HardBreak` binds Ctrl+Enter,** which Phase 2 uses to open links, so the schema rebinds hard breaks to Shift+Enter only.
+- **Search snippets mark matches with U+E000 and U+E001,** not `[` and `]` as in Phase 1, so brackets in the text aren't mistaken for matches.
+- **A synchronous Tauri command runs on the main thread,** so a slow one freezes the webview. Phase 2's tree commands are quick, but anything that can take long (like `index_rebuild`) must stay `async`.
+- **WebKitWebDriver quirks the e2e tests work around** (WebKitGTK 2.5x under Xvfb):
+  - A burst of keys with no gap loses characters, mostly spaces. At 15 ms per key (far faster than anyone types) everything arrives.
+  - WebKit reports a selection changed by Shift+Arrow asynchronously, so a shortcut sent straight after can see the old selection.
+  - Typed capitals lose Shift after pointer actions such as a right-click.
+  - A right-click stalls for about 2 seconds when the app cancels the context menu, and after some sequences never returns. The tests open context menus with Shift+F10.
+  - Clicking or pressing keys in a `<select>` can block on GTK's native popup, so the Move dialog uses radio buttons.
+  - The tree's rename box isn't "displayed" by WebDriver's rules, so tests wait for focus instead.
+  - Killing `tauri-driver` leaves the app it launched running. `wdio.conf.ts` now ends every app started with the run's throwaway HOME.
 - **`tauri-plugin-single-instance` hands a second launch to the running app,** so `--backup-now` must be handled before the plugin is set up ([Phase 3 §6](docs/specs/phase-3-backups.md)).
 
 ## Blockers & Open Questions
@@ -88,7 +114,8 @@ None of these block Phase 0. Each one needs checking against current documentati
 - The weekly 1,000,000-case property run and the 10-minute fuzz job haven't run yet (they need CI on a schedule, and fuzzing needs nightly Rust).
 
 **Phase 2**
-- Whether the community `tiptap-footnotes` package fits the document model (one list of footnotes at the end, with stable ids).
+- The manual checklist (`docs/qa/phase-2.md`) and the 10,000-word, 3-folder project from the acceptance criteria haven't been run yet. They need a real desktop session.
+- The e2e tests check behaviour in the DOM; hover tooltips, the bubble menu's position and focus-mode dimming are only checked by hand.
 
 **Phase 5**
 - The value Ghost's Admin API expects in the `Accept-Version` header.
