@@ -64,7 +64,7 @@ None of these block Phase 0. Each one needs checking against current documentati
 
 **Phase 0**
 - Whether Fedora's `WebKitWebDriver` (shipped only in `webkitgtk6.0`) can drive a Tauri app built on webkit2gtk-4.1. Researched November 2026: nobody has reported trying it. WebdriverIO only checked which package ships the binary. Both packages come from the same source at the same version, so it will probably work. Test it as described in [Phase 0 §8](docs/specs/phase-0-foundations.md).
-- Whether the window theme follows the KDE and X11 dark-mode settings. Upstream only tested GNOME with Wayland. Covered by the Phase 0 §9 manual test, step 4.
+- Whether the window theme follows the KDE and X11 dark-mode settings. Upstream only tested GNOME with Wayland. Covered by step 4 of the Phase 0 §9 manual test, which was carried over to Phase 2's run because Phase 0 was only tested on GNOME. GNOME 50 has no X11 session, so on Ubuntu 26.04 only KDE can answer the X11 half.
 
 **Phase 1**
 - Whether the pulldown-cmark post-pass for size spans holds up, or a hand-written inline parser is needed. Decide by week 2 of the phase.

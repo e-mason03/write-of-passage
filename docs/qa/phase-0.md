@@ -28,11 +28,11 @@ Mark each step ✅, ❌ (with a note) or — (not run).
 | Configuration | Session | 1 | 2 | 3 | 4 | 5 | 6 | 7 | Tester and date | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|
 | Ubuntu 26.04.1 LTS, GNOME | Wayland | ✅ | ✅ | ✅ | ✅ | ✅ | — | ✅ | Ethan Mason, 2026-11-27 | Step 6 waits for the Phase 2 editor |
-| Ubuntu 26.04 LTS, GNOME | X11 | | | | | | | | | |
-| Ubuntu 26.04 LTS, KDE Plasma | Wayland | | | | | | | | | |
-| Ubuntu 26.04 LTS, KDE Plasma | X11 | | | | | | | | | |
-| Fedora (current), GNOME | Wayland | — | — | — | — | — | — | — | | Not run yet (Ubuntu first) |
-| Fedora (current), KDE Plasma | Wayland | — | — | — | — | — | — | — | | Not run yet (Ubuntu first) |
+| Ubuntu 26.04 LTS, GNOME | X11 | — | — | — | — | — | — | — | | Not available: GNOME 50 has no X11 session |
+| Ubuntu 26.04 LTS, KDE Plasma | Wayland | — | — | — | — | — | — | — | | Carried over to Phase 2 |
+| Ubuntu 26.04 LTS, KDE Plasma | X11 | — | — | — | — | — | — | — | | Carried over to Phase 2 |
+| Fedora (current), GNOME | Wayland | — | — | — | — | — | — | — | | Carried over to Phase 2 |
+| Fedora (current), KDE Plasma | Wayland | — | — | — | — | — | — | — | | Carried over to Phase 2 |
 
 ## Known issues from automated runs
 

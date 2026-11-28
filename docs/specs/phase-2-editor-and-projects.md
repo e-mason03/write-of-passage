@@ -249,7 +249,7 @@ Each operation is a backend command that updates the files first, then the index
   - Ctrl+click on a link calls the opener with the right URL (mocked), and a plain click doesn't. A `javascript:` link pasted from HTML arrives as plain text.
   - The webview can't be navigated away from the app (the navigation guard is tested by injecting a `location.href` change).
 - **Performance:** a scripted test typing into a 50,000-word fixture records keystroke latency on the Ubuntu CI runner. It fails if the 95th percentile exceeds 25 ms (CI headroom above the 16 ms budget).
-- **Manual:** the GNOME/KDE checklist from Phase 0 §9, plus input-method checks (IBus on GNOME, Fcitx5 on KDE) for typing accents and CJK in the editor.
+- **Manual:** the GNOME/KDE checklist from Phase 0 §9, including the KDE and Fedora runs carried over from Phase 0 and step 6 for all four fonts, plus input-method checks (IBus on GNOME, Fcitx5 on KDE) for typing accents and CJK in the editor.
 
 ## 7. Acceptance criteria
 
