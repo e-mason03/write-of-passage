@@ -1,0 +1,452 @@
+[
+  {
+    "name": "plain words",
+    "text": "Hello world",
+    "words": 2,
+    "chars": 11
+  },
+  {
+    "name": "contractions",
+    "text": "don't it’s can't",
+    "words": 3,
+    "chars": 16
+  },
+  {
+    "name": "hyphens split words",
+    "text": "well-known up-to-date",
+    "words": 5,
+    "chars": 21
+  },
+  {
+    "name": "em and en dashes separate words",
+    "text": "one—two — three–four",
+    "words": 4,
+    "chars": 20
+  },
+  {
+    "name": "numbers",
+    "text": "3.14 1,000 2026",
+    "words": 3,
+    "chars": 15
+  },
+  {
+    "name": "emoji are not words",
+    "text": "I ❤️ 🍕 😀👍🏽",
+    "words": 1,
+    "chars": 8
+  },
+  {
+    "name": "chinese counts each character",
+    "text": "我们今天去北京",
+    "words": 7,
+    "chars": 7
+  },
+  {
+    "name": "katakana runs are one word, hiragana splits",
+    "text": "カタカナとひらがな",
+    "words": 6,
+    "chars": 9
+  },
+  {
+    "name": "korean",
+    "text": "한국어 문장입니다",
+    "words": 2,
+    "chars": 9
+  },
+  {
+    "name": "thai splits per grapheme",
+    "text": "ภาษาไทยง่าย",
+    "words": 10,
+    "chars": 10
+  },
+  {
+    "name": "accents",
+    "text": "café naïve résumé",
+    "words": 3,
+    "chars": 17
+  },
+  {
+    "name": "combining accent",
+    "text": "café",
+    "words": 1,
+    "chars": 4
+  },
+  {
+    "name": "punctuation only",
+    "text": "— … !!! ? *",
+    "words": 0,
+    "chars": 11
+  },
+  {
+    "name": "underscores join",
+    "text": "snake_case a_b",
+    "words": 2,
+    "chars": 14
+  },
+  {
+    "name": "trailing apostrophe",
+    "text": "dogs' bones",
+    "words": 2,
+    "chars": 11
+  },
+  {
+    "name": "a bare url is several words",
+    "text": "https://example.com/a/b",
+    "words": 4,
+    "chars": 23
+  },
+  {
+    "name": "a bare email",
+    "text": "me@example.com",
+    "words": 2,
+    "chars": 14
+  },
+  {
+    "name": "tabs and newlines",
+    "text": "a\tb\nc",
+    "words": 3,
+    "chars": 4
+  },
+  {
+    "name": "arabic",
+    "text": "مرحبا بالعالم",
+    "words": 2,
+    "chars": 13
+  },
+  {
+    "name": "digits and letters",
+    "text": "abc123 4th",
+    "words": 2,
+    "chars": 10
+  },
+  {
+    "name": "abbreviations",
+    "text": "e.g. U.S.A.",
+    "words": 2,
+    "chars": 11
+  },
+  {
+    "name": "curly quotes",
+    "text": "“Quoted” ‘text’",
+    "words": 2,
+    "chars": 15
+  },
+  {
+    "name": "a link whose text is its url is one word",
+    "blocks": [
+      {
+        "type": "paragraph",
+        "inlines": [
+          {
+            "type": "text",
+            "text": "see ",
+            "marks": {
+              "bold": false,
+              "italic": false,
+              "size": "normal",
+              "link": null
+            }
+          },
+          {
+            "type": "text",
+            "text": "https://example.com/a/b",
+            "marks": {
+              "bold": false,
+              "italic": false,
+              "size": "normal",
+              "link": {
+                "href": "https://example.com/a/b"
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "footnotes": [],
+    "words": 2,
+    "chars": 27
+  },
+  {
+    "name": "an email autolink is one word",
+    "blocks": [
+      {
+        "type": "paragraph",
+        "inlines": [
+          {
+            "type": "text",
+            "text": "me@example.com",
+            "marks": {
+              "bold": false,
+              "italic": false,
+              "size": "normal",
+              "link": {
+                "href": "mailto:me@example.com"
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "footnotes": [],
+    "words": 1,
+    "chars": 14
+  },
+  {
+    "name": "other link text counts normally",
+    "blocks": [
+      {
+        "type": "paragraph",
+        "inlines": [
+          {
+            "type": "text",
+            "text": "Example site",
+            "marks": {
+              "bold": false,
+              "italic": false,
+              "size": "normal",
+              "link": {
+                "href": "https://example.com"
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "footnotes": [],
+    "words": 2,
+    "chars": 12
+  },
+  {
+    "name": "marks inside a word",
+    "blocks": [
+      {
+        "type": "paragraph",
+        "inlines": [
+          {
+            "type": "text",
+            "text": "un",
+            "marks": {
+              "bold": false,
+              "italic": false,
+              "size": "normal",
+              "link": null
+            }
+          },
+          {
+            "type": "text",
+            "text": "believ",
+            "marks": {
+              "bold": true,
+              "italic": false,
+              "size": "normal",
+              "link": null
+            }
+          },
+          {
+            "type": "text",
+            "text": "able",
+            "marks": {
+              "bold": false,
+              "italic": false,
+              "size": "normal",
+              "link": null
+            }
+          }
+        ]
+      }
+    ],
+    "footnotes": [],
+    "words": 1,
+    "chars": 12
+  },
+  {
+    "name": "footnote references separate words",
+    "blocks": [
+      {
+        "type": "paragraph",
+        "inlines": [
+          {
+            "type": "text",
+            "text": "word",
+            "marks": {
+              "bold": false,
+              "italic": false,
+              "size": "normal",
+              "link": null
+            }
+          },
+          {
+            "type": "footnote_ref",
+            "id": "a"
+          },
+          {
+            "type": "text",
+            "text": "next",
+            "marks": {
+              "bold": false,
+              "italic": false,
+              "size": "normal",
+              "link": null
+            }
+          }
+        ]
+      }
+    ],
+    "footnotes": [
+      {
+        "id": "a",
+        "inlines": [
+          {
+            "type": "text",
+            "text": "Note text",
+            "marks": {
+              "bold": false,
+              "italic": false,
+              "size": "normal",
+              "link": null
+            }
+          }
+        ]
+      }
+    ],
+    "words": 4,
+    "chars": 17
+  },
+  {
+    "name": "hard breaks separate words",
+    "blocks": [
+      {
+        "type": "paragraph",
+        "inlines": [
+          {
+            "type": "text",
+            "text": "a",
+            "marks": {
+              "bold": false,
+              "italic": false,
+              "size": "normal",
+              "link": null
+            }
+          },
+          {
+            "type": "hard_break"
+          },
+          {
+            "type": "text",
+            "text": "b",
+            "marks": {
+              "bold": false,
+              "italic": false,
+              "size": "normal",
+              "link": null
+            }
+          }
+        ]
+      }
+    ],
+    "footnotes": [],
+    "words": 2,
+    "chars": 2
+  },
+  {
+    "name": "every block kind",
+    "blocks": [
+      {
+        "type": "heading",
+        "level": 1,
+        "inlines": [
+          {
+            "type": "text",
+            "text": "Title here",
+            "marks": {
+              "bold": false,
+              "italic": false,
+              "size": "normal",
+              "link": null
+            }
+          }
+        ]
+      },
+      {
+        "type": "block_quote",
+        "blocks": [
+          {
+            "inlines": [
+              {
+                "type": "text",
+                "text": "Quoted words",
+                "marks": {
+                  "bold": false,
+                  "italic": false,
+                  "size": "normal",
+                  "link": null
+                }
+              }
+            ]
+          }
+        ],
+        "attribution": [
+          {
+            "type": "text",
+            "text": "Some One",
+            "marks": {
+              "bold": false,
+              "italic": false,
+              "size": "normal",
+              "link": null
+            }
+          }
+        ]
+      },
+      {
+        "type": "list",
+        "ordered": true,
+        "start": 1,
+        "items": [
+          {
+            "inlines": [
+              {
+                "type": "text",
+                "text": "first item",
+                "marks": {
+                  "bold": false,
+                  "italic": false,
+                  "size": "normal",
+                  "link": null
+                }
+              }
+            ],
+            "sublist": {
+              "ordered": false,
+              "start": 1,
+              "items": [
+                {
+                  "inlines": [
+                    {
+                      "type": "text",
+                      "text": "nested",
+                      "marks": {
+                        "bold": false,
+                        "italic": false,
+                        "size": "normal",
+                        "link": null
+                      }
+                    }
+                  ],
+                  "sublist": null
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "type": "raw",
+        "text": "```\ncode here\n```"
+      }
+    ],
+    "footnotes": [],
+    "words": 11,
+    "chars": 61
+  }
+]
