@@ -5,7 +5,10 @@ import os from "node:os";
 import path from "node:path";
 
 const root = path.resolve(import.meta.dirname, "../..");
-const app = path.join(root, "src-tauri/target/debug/write-of-passage");
+// CI passes an installed package's binary; locally a debug build is made.
+const app =
+  process.env.WOP_E2E_APP ??
+  path.join(root, "src-tauri/target/debug/write-of-passage");
 const tauriDriver =
   process.env.TAURI_DRIVER ??
   path.join(os.homedir(), ".cargo/bin/tauri-driver");
@@ -48,7 +51,7 @@ export const config: WebdriverIO.Config = {
   mochaOpts: { ui: "bdd", timeout: 60_000 },
 
   onPrepare() {
-    if (process.env.WOP_E2E_SKIP_BUILD) return;
+    if (process.env.WOP_E2E_APP || process.env.WOP_E2E_SKIP_BUILD) return;
     const build = spawnSync(
       "pnpm",
       ["tauri", "build", "--debug", "--no-bundle"],

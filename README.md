@@ -119,9 +119,9 @@ In a development profile the closed-app backup timer can't be turned on, because
 
 | Command | What it does |
 |---|---|
-| `pnpm lint` | ESLint, Prettier check, `cargo fmt --check` and `cargo clippy` |
+| `pnpm lint` | ESLint, Prettier check, `cargo fmt --check` and `cargo clippy` (`pnpm lint:web` or `pnpm lint:rust` for one half) |
 | `pnpm format` | Format all TypeScript and Rust code |
-| `pnpm test` | Frontend unit tests (Vitest) and backend tests (`cargo test`) |
+| `pnpm test` | Frontend unit tests (Vitest) and backend tests (`cargo test`) (`pnpm test:web` or `pnpm test:rust` for one half) |
 | `pnpm test:e2e` | End-to-end tests with WebdriverIO and `tauri-driver` (see below) |
 | `pnpm tauri build` | Build release packages |
 
@@ -134,7 +134,7 @@ sudo dnf install webkitgtk6.0                # Fedora (see the note below)
 pnpm test:e2e
 ```
 
-To run them without a visible window, use `xvfb-run pnpm test:e2e`.
+`pnpm test:e2e` builds a debug binary first and runs it with a throwaway profile in a temporary folder, so your real settings and library are never touched. To run them without a visible window, use `xvfb-run -a pnpm test:e2e`. To test an installed package instead, set `WOP_E2E_APP=/usr/bin/write-of-passage`.
 
 On Fedora, `WebKitWebDriver` only ships in `webkitgtk6.0`, which is built for a newer WebKitGTK API than the 4.1 one the app uses. Whether that driver can control the app is still being checked; see `SCRATCH-PAD.md`.
 
