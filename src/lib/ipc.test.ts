@@ -66,6 +66,64 @@ describe("createIpc", () => {
     ]);
   });
 
+  it("sends the Phase 2 commands with camelCase arguments", async () => {
+    const calls: [string, unknown][] = [];
+    const ipc = createIpc(async (cmd, args) => {
+      calls.push([cmd, args]);
+      return null as never;
+    });
+    const meta = {
+      id: "a",
+      title: null,
+      font: null,
+      size: null,
+      created: null,
+      last_device: null,
+      extra: [],
+    };
+    const ast = { blocks: [], footnotes: [] };
+    await ipc.nodeCreate(null, "project", "Essays");
+    await ipc.nodeCreate("p", "folder", "Drafts");
+    await ipc.nodeRename("a", "New");
+    await ipc.nodeMove("a", "p", 2);
+    await ipc.nodeDuplicate("a");
+    await ipc.nodeTrash("a");
+    await ipc.nodeReveal("a");
+    await ipc.trashList();
+    await ipc.trashRestore("a");
+    await ipc.trashDelete("a");
+    await ipc.trashEmpty();
+    await ipc.docMarkdown(meta, ast);
+    await ipc.rawToParagraphs("x");
+    await ipc.linkOpen("https://x.com");
+    await ipc.projectPresetsGet("p");
+    await ipc.projectPresetsSet("p", null);
+    await ipc.unsavedWrite("a", { id: "a" });
+    await ipc.unsavedList();
+    await ipc.unsavedDiscard("a");
+    expect(calls).toEqual([
+      ["node_create", { parentId: null, kind: "project", name: "Essays" }],
+      ["node_create", { parentId: "p", kind: "folder", name: "Drafts" }],
+      ["node_rename", { id: "a", name: "New" }],
+      ["node_move", { id: "a", newParentId: "p", index: 2 }],
+      ["node_duplicate", { id: "a" }],
+      ["node_trash", { id: "a" }],
+      ["node_reveal", { id: "a" }],
+      ["trash_list", undefined],
+      ["trash_restore", { id: "a" }],
+      ["trash_delete", { id: "a" }],
+      ["trash_empty", undefined],
+      ["doc_markdown", { meta, ast }],
+      ["raw_to_paragraphs", { text: "x" }],
+      ["link_open", { url: "https://x.com" }],
+      ["project_presets_get", { projectId: "p" }],
+      ["project_presets_set", { projectId: "p", presets: null }],
+      ["unsaved_write", { id: "a", content: { id: "a" } }],
+      ["unsaved_list", undefined],
+      ["unsaved_discard", { id: "a" }],
+    ]);
+  });
+
   it("rejects with an AppError", async () => {
     const ipc = createIpc(async () => {
       throw { code: "library-format-too-new", message: "Too new" };
