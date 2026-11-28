@@ -1,0 +1,49 @@
+name: Weekly
+
+# Long-running storage checks (Phase 1 spec §10).
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  properties:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/linux-deps
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Round-trip properties over 1,000,000 documents
+        run: cargo test --release --manifest-path src-tauri/Cargo.toml --test storage_properties
+        env:
+          PROPTEST_CASES: "1000000"
+
+  fuzz:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/linux-deps
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri/fuzz
+      - run: cargo install cargo-fuzz --locked
+      - name: Fuzz the parser for 10 minutes
+        working-directory: src-tauri
+        run: cargo fuzz run parse -- -max_total_time=600
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: fuzz-artifacts
+          path: src-tauri/fuzz/artifacts

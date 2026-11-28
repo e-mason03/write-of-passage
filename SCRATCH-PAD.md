@@ -6,9 +6,19 @@ A running log of important project discoveries, improvements, and ideas.
 
 <!-- Document discovered bugs and their fixes. -->
 
+- **Found by the Phase 1 property tests, and fixed in the serializer** ([Phase 1 §5.2](docs/specs/phase-1-storage.md)):
+  - A footnote reference straight before a link or size span (`[^1][a](u)`) reads as a reference link and the footnote is lost. This includes the spec's own rule for a footnote inside a link (`[a](u)[^1][b](u)`). The reference now moves after the link or span.
+  - Sized text starting with `^` wrote `[^1]{.size-sm}`, which reads as a footnote reference; `(` after a reference made a link (`[^1](x)`).
+  - A nested numbered list starting at 7 can't interrupt its item's text, and an empty nested item (`  -`) after the parent's text is a setext underline.
+  - An unclosed code fence swallowed the footnote definitions written after it.
+  - A body opening with `---` … `---` read back as front matter.
+  - A duplicate footnote definition kept as `Raw` became the first definition on the next read, once the real one moved to the end.
+
 ## Performance & Efficiency
 
 <!-- Document performance improvements and optimization opportunities. -->
+
+- **FTS5 has no index on `UNINDEXED` columns,** so `DELETE FROM doc_text WHERE id = ?` scans every document's text. Replacing each document's text that way made a 2,000-document rebuild take 15 s. A `doc_rowid` table (id → FTS rowid) brings it to about 0.9 s on a 12-thread laptop (0.3 s parsing in parallel, 0.6 s writing the index).
 
 ## Potential Features
 
@@ -23,6 +33,8 @@ A running log of important project discoveries, improvements, and ideas.
 - An APT and RPM repository, so updates can also arrive through the system package manager (the in-app updater already handles `.deb` and `.rpm`).
 - A Flatpak and a Flathub listing. Flathub requires `io.github.e_mason03.WriteOfPassage` (underscore), which differs from the app's ID, so the Flatpak would need its own desktop file name, AppStream ID and window ID, and a way to set the window ID without Tauri's `identifier` (for example GLib's `set_prgname`).
 - S3 or WebDAV backup targets.
+- Tell the user when a save had to simplify bold or italic (`serialize_report` already returns this), so it isn't silent.
+- Show the unreferenced footnotes the parser creates from duplicate definitions, with an option to delete them.
 - v2: macOS and Windows, multi-device sync (maybe a CRDT layer later), and images in documents.
 
 ## Technical Discoveries
@@ -54,6 +66,11 @@ A running log of important project discoveries, improvements, and ideas.
 - **A parent page can't attach listeners inside a sandboxed iframe without `allow-same-origin`.** The export preview injects its own link handler that uses `postMessage` instead ([Phase 5 §3.1](docs/specs/phase-5-export-framework.md)).
 - **`cosmic-text` (through `fontdb`) can't load WOFF2,** so fonts are bundled as TTF only.
 - **SQLite allows NULL in non-integer primary key columns, and treats each NULL as distinct,** so upserts on such keys silently insert duplicates. `daily_stats.doc_id` uses `''` instead.
+- **pulldown-cmark 0.13's events, as the parser relies on them:** each unescaped `[` and `]` is a text event of its own; an escaped character's text event starts after its backslash, so "is this bracket real" means counting the backslashes before it; a footnote reference with no definition comes out as plain text; and link reference definitions produce no events at all.
+- **CommonMark can't express every bold/italic combination.** `**a.**b` isn't bold (a closing `**` after punctuation needs whitespace or punctuation after it), and overlapping bold and italic inside a word mis-parse. The serializer parses each run it writes and simplifies the marks when they don't read back ([Phase 1 §5.2](docs/specs/phase-1-storage.md) rule 1). In 200,000 generated documents with random marks this kept the words every time.
+- **Hand-wrapped Markdown becomes `Raw`.** A soft line break isn't in the closed format and the spec lists no normalization for it, so a paragraph wrapped at 80 columns by another editor is kept as raw text. Joining lines with spaces would be a reasonable normalization if users ask for it.
+- **ICU and UAX #29 disagree on Chinese, Japanese and Thai words.** `Intl.Segmenter` uses dictionaries (我们 is one word); Rust's `unicode-segmentation` counts each Han character and Hiragana character, and Thai per grapheme. The TypeScript counter re-splits word segments in those scripts to match Rust, and the shared fixtures cover it.
+- **notify's inotify backend watches `.wop/` too if the root is watched recursively.** The watcher watches the root without recursion and each project folder recursively instead, adding a watch when a project folder appears.
 - **`tauri-plugin-single-instance` hands a second launch to the running app,** so `--backup-now` must be handled before the plugin is set up ([Phase 3 §6](docs/specs/phase-3-backups.md)).
 
 ## Blockers & Open Questions
@@ -67,7 +84,8 @@ None of these block Phase 0. Each one needs checking against current documentati
 - Whether the window theme follows the KDE and X11 dark-mode settings. Upstream only tested GNOME with Wayland. Covered by step 4 of the Phase 0 §9 manual test, which was carried over to Phase 2's run because Phase 0 was only tested on GNOME. GNOME 50 has no X11 session, so on Ubuntu 26.04 only KDE can answer the X11 half.
 
 **Phase 1**
-- Whether the pulldown-cmark post-pass for size spans holds up, or a hand-written inline parser is needed. Decide by week 2 of the phase.
+- A `Raw` list followed by a supported list of the same kind can merge into one list on the next read (for example a task list then a bulleted list, which another tool wrote with different markers). Nothing is lost, since the merged list is kept as raw text, but the supported list stops being editable. The same goes for an indented code block after a list. The property-test generators avoid these cases. An HTML comment between them would keep them apart if it turns out to matter.
+- The weekly 1,000,000-case property run and the 10-minute fuzz job haven't run yet (they need CI on a schedule, and fuzzing needs nightly Rust).
 
 **Phase 2**
 - Whether the community `tiptap-footnotes` package fits the document model (one list of footnotes at the end, with stable ids).

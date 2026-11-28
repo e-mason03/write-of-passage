@@ -3,4 +3,6 @@
 pnpm-lock.yaml
 dist/
 src-tauri/target/
+src-tauri/fuzz/target/
 src-tauri/gen/
+src/storage/ast.ts
