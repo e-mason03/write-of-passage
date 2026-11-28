@@ -47,7 +47,7 @@ CompileRequest {
 2. Parse each one into the AST.
 3. Join their blocks:
    - If `doc_titles` is set, insert a heading with the document's title before it.
-   - Insert the separator between documents. A scene break is a centred `* * *` paragraph, marked as `SceneBreak` in the compiled model. A page break is a `PageBreak` block that HTML targets render as `<hr class="wop-page-break">`.
+   - Insert the separator between documents. A scene break is a `SceneBreak` block, written as `<hr>` in HTML (the target's stylesheet decides how it looks; the preview stylesheets centre it as `* * *`). A page break is a `PageBreak` block, written as `<hr class="wop-page-break">`. Both are written as `* * *` in Markdown and plain text.
 4. **Footnotes:** collect them across documents in order of first reference and renumber them `1..n` for the whole compiled document. Footnote ids are prefixed by document so they can't collide.
 5. **Lists across documents:** with no separator, a document ending in a list followed by a document starting with a list of the same kind would merge into one list in Markdown output (Phase 1 §4.5). HTML output keeps them as two lists. The preview warns when this happens for a Markdown target.
 6. **Raw blocks** are passed through unchanged, and the preview warns about them: "2 blocks with unsupported formatting will be sent as plain text."
@@ -83,7 +83,7 @@ CompileRequest {
 - No `target` or `rel` attributes are added by default. Blog platforms apply their own link policies. Each target preset can set `html_options.link_rel` (for example `"noopener"`) and `html_options.link_target` (`"_blank"`) if the user wants them.
 - Links in footnotes are kept. Links in Raw blocks aren't: Raw text is escaped as plain text, as before.
 - **Links in the preview:** the iframe uses `sandbox="allow-scripts"` and never `allow-same-origin`, so its content is cross-origin to the app and the parent can't reach into it.
-  - The converted HTML never contains scripts (the whitelist above). The only script is a small one the app injects, which calls `preventDefault()` on link clicks and sends `postMessage({ href })` to the parent.
+  - The converted HTML never contains scripts (the whitelist above). The only script is a small one the app injects, which calls `preventDefault()` on link clicks and sends `postMessage({ href })` to the parent. Footnote links (`#fn-…` and `#fnref-…`) are handled inside the frame instead: the script scrolls to the target and sends nothing.
   - The parent accepts messages only from the preview frame, checks the scheme again and opens the link with the opener plugin.
   - A CSP in the `srcdoc` allows only that script (by nonce) and the chosen stylesheet.
   - As a second guard, the preview has `<base target="_blank">` and no `allow-popups`, so a click that gets past the script can't navigate the iframe or open a window. The Tauri navigation guard (Phase 2 §2.4) still blocks top-level navigation.
@@ -233,7 +233,7 @@ Opened from a tree node's context menu (Export…) or the document menu (Ctrl+Sh
 ## 10. Testing
 
 - **Compiler:** golden tests for ordering, exclusions, every `doc_titles` and separator option, footnote renumbering across documents, and raw-block warnings.
-- **Converters:** golden HTML, Markdown and text for every AST feature, including nested lists of mixed kinds, a numbered list with `start` 7, links with marks, links with `&` and quotes in the URL, and links inside footnotes and list items. A test confirms that a `javascript:` URL inserted directly into an AST (bypassing the parser) is refused by `to_html`. HTML output must survive the `ammonia` whitelist unchanged, including page breaks, sizes as classes and as inline styles, footnotes, and `title_as_h1` with H3 headings (which stay `<h3>`). A preview test clicks a link and checks that the opener is called and the iframe doesn't navigate. Property test: `to_markdown` with sizes and footnotes kept gives the same result as the Phase 1 serializer.
+- **Converters:** golden HTML, Markdown and text for every AST feature, including nested lists of mixed kinds, a numbered list with `start` 7, links with marks, links with `&` and quotes in the URL, and links inside footnotes and list items. A test confirms that a `javascript:` URL inserted directly into an AST (bypassing the parser) is refused by `to_html`. HTML output must survive the `ammonia` whitelist unchanged, including page breaks, sizes as classes and as inline styles, footnotes, and `title_as_h1` with H3 headings (which stay `<h3>`). A preview test clicks a link and checks that the opener is called and the iframe doesn't navigate. A preview test clicks a footnote reference and its ↩ link and checks that the frame scrolls. Property test: for documents without compile-only blocks, `to_markdown` with sizes and footnotes kept gives the same result as the Phase 1 serializer.
 - **Templating:** strict undefined variables, JSON validation, and that the `|json` filter escapes correctly (quotes, newlines, `</script>`).
 - **Targets:** `wiremock` servers for each preset check the exact requests (method, path, headers including the Ghost JWT claims, body), the response URL extraction, and the 401, 404, 500, timeout and dropped-connection paths, including the "unknown outcome" state.
 - **Real-service integration:** a CI job (manual or nightly, using repository secrets) publishes a draft to a throwaway WordPress instance and a throwaway Ghost instance running in Docker (official images), then deletes the drafts.
@@ -242,7 +242,7 @@ Opened from a tree node's context menu (Export…) or the document menu (Ctrl+Sh
 ## 11. Acceptance criteria (plan §6: "a compiled project is published to a test WordPress or Ghost instance from the preview")
 
 - [ ] A 3-document project with footnotes, quotes, inline sizes, nested lists and links publishes to both a Dockerized WordPress and a Dockerized Ghost, and the post renders correctly there.
-- [ ] The preview matches the HTML that's sent, byte for byte (tested).
+- [ ] The post body in the preview matches the HTML that's sent, byte for byte (tested). Only the preview's own wrapper (the injected script, `<base>` and CSP) is added around it.
 - [ ] The dry run shows the exact request with secrets redacted, and no network call is made (asserted with a mock that fails on any call).
 - [ ] No secret appears in `targets.json`, logs, the event log or backups (grep test over all of them after an e2e run).
 - [ ] Failed and unknown outcomes are shown clearly and never retried automatically.

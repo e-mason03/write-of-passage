@@ -189,14 +189,15 @@ The workflow is `.github/workflows/ci.yml`. It runs on every push and on pull re
 
 | Job | Runner | Steps |
 |---|---|---|
-| `lint` | ubuntu-26.04 | `pnpm lint` (ESLint, Prettier check, `cargo fmt --check` and `cargo clippy -D warnings`) |
-| `test` | ubuntu-26.04 | `pnpm test` (Vitest and `cargo test`) |
+| `lint` | ubuntu-26.04 | Install the Tauri system packages, then `pnpm lint` (ESLint, Prettier check, `cargo fmt --check` and `cargo clippy -D warnings`) |
+| `test` | ubuntu-26.04 | Install the Tauri system packages, then `pnpm test` (Vitest and `cargo test`) |
 | `build` | ubuntu-26.04 | Install the Tauri system packages (the README's Ubuntu list, including `libwebkit2gtk-4.1-dev`), run `pnpm tauri build` → AppImage, `.deb` and `.rpm`, and upload them as artifacts |
 | `e2e-ubuntu` | ubuntu-26.04 | Install `webkitgtk-webdriver` (it provides `/usr/bin/WebKitWebDriver` and is built against `libwebkit2gtk-4.1-0`), run the WebdriverIO smoke test under `xvfb-run` against the built binary |
 | `e2e-fedora` | ubuntu-26.04 with a `fedora:latest` container | Install the `.rpm` and `webkitgtk6.0`, the only Fedora package that ships `WebKitWebDriver`. Run the same smoke test under Xvfb |
 
 - The **e2e smoke test** checks four things: the app starts, the first-run picker appears, a library is created in a temporary folder, and switching the palette changes `--wop-bg`.
 - CI can't test GNOME or KDE themselves; those are covered by the manual check in §9.
+- `lint` and `test` need the system packages because `clippy` and `cargo test` compile the Tauri crate. Both e2e jobs depend on `build` (`needs: build`) and download its artifacts.
 - **Fedora WebDriver risk:** Fedora doesn't package a WebDriver for the 4.1 API. `webkitgtk6.0` comes from the same WebKit source and version, so its driver will probably work with the 4.1 app, but this hasn't been confirmed. Check it in the first week of the phase. If it doesn't work, build `WebKitWebDriver` from Fedora's `webkitgtk` source in the CI image, or make `e2e-fedora` a non-blocking job and rely on the §9 manual test for Fedora.
 
 > **Packaging note:** CI builds all three v1 formats from plan §2 (AppImage, `.deb` and `.rpm`) from the first phase, so packaging problems show up early. Tauri builds the `.rpm` with no extra work.

@@ -16,7 +16,7 @@
 - Importing from Google Docs (`.docx` and Takeout archives), Markdown and plain text.
 - An accessibility pass.
 - A performance and reliability pass.
-- Opt-in update checks and AppImage auto-update.
+- Opt-in update checks, with updates installed from inside the app for all three package formats.
 - Packaging (AppImage, `.deb`, `.rpm`) with desktop integration.
 - The user guide.
 - The release candidate process and the QA matrix.
@@ -101,12 +101,12 @@ The target is **WCAG 2.2 AA** for the app's own UI.
 
 The local-first principle (plan §1) says the network is only used to publish, so **update checks are opt-in**.
 
-- **AppImage:** `tauri-plugin-updater`, which on Linux supports AppImage only.
-  - When turned on, it checks a static `latest.json` on the project's GitHub Releases at most once a day.
+- **`tauri-plugin-updater`** handles all three Linux formats: AppImage, `.deb` and `.rpm`.
+  - When turned on, it checks a static `latest.json` on the project's GitHub Releases at most once a day. `latest.json` has a separate signed entry for each format, and the app installs the one that matches how it was installed.
   - Updates are signed with the Tauri updater key; the private key is a CI secret and is never kept in the repository.
   - The user is told: "Version 1.0.3 is available — Restart to update". Updates are never installed silently.
-- **`.deb` and `.rpm`:** packages don't self-update. If checks are on, the app only shows a notice with a link to the release.
-  - Optional: publish an APT and RPM repository after 1.0 so the system package manager handles updates.
+  - **`.deb` and `.rpm` updates need administrator rights.** The system shows a password prompt (through `pkexec`) when the update is installed, and the notice says so beforehand. If the user cancels the prompt, nothing changes and the notice stays.
+  - Optional: publish an APT and RPM repository after 1.0, so updates can also arrive through the system package manager.
 - **What's sent:** only a plain HTTPS GET for `latest.json`. No identifiers, and no telemetry of any kind.
 
 ## 6. Performance and reliability pass
@@ -138,13 +138,13 @@ Re-measure every budget from earlier phases on a reference machine (a mid-range 
 ## 7. Packaging and desktop integration
 
 - **Formats:**
-  - **AppImage:** works on both distributions and self-updates.
+  - **AppImage:** works on both distributions. Like the native packages, it updates from inside the app (§5).
   - **`.deb`:** Ubuntu.
   - **`.rpm`:** Fedora.
   - All three are built in CI (Phase 0), signed where the format supports it (an RPM GPG signature, and a detached signature for the AppImage), with SHA256 sums published.
-- **Desktop entry:** `write-of-passage.desktop` with `Categories=Office;WordProcessor;TextEditor;`, a `MimeType=text/markdown;` entry (so "Open with Write of Passage" works and imports or opens the file), and the `StartupWMClass` set to match the window so the dock groups it correctly.
+- **Desktop entry:** `write-of-passage.desktop` with `Categories=Office;WordProcessor;`, a `MimeType=text/markdown;` entry (so "Open with Write of Passage" works and imports or opens the file), and the `StartupWMClass` set to match the window so the dock groups it correctly.
 - **Icons:** hicolor sizes from 16 to 512 px, plus a symbolic SVG.
-- **AppStream metadata** (`io.github.e_mason03.WriteOfPassage.metainfo.xml`; the hyphen in the username becomes an underscore because app IDs can't contain hyphens in that position), with screenshots, so the app shows correctly in GNOME Software and KDE Discover, and as preparation for Flatpak.
+- **AppStream metadata** (`io.github.e_mason03.WriteOfPassage.metainfo.xml`; the hyphen in the username becomes an underscore, following the reverse-DNS naming convention for app IDs), with screenshots, so the app shows correctly in GNOME Software and KDE Discover, and as preparation for Flatpak.
 - **Dependencies:**
   - `.deb` and `.rpm` declare WebKitGTK 4.1, libsecret or a Secret Service provider (recommended, not required, because of the fallback) and the freedesktop notification daemon (recommended).
   - The AppImage bundles everything except the base system libraries.
@@ -182,7 +182,7 @@ The guide is in `docs/user-guide/`, written in Markdown and also built into a He
    - an Instagram carousel on the test account (once per distribution);
    - importing a Takeout sample;
    - an Orca walkthrough (GNOME only);
-   - updating from the previous RC (AppImage);
+   - updating from the previous RC, with each package format;
    - uninstalling.
 3. **Fixes:** fix blockers and tag new RCs until there are no blocker or critical bugs and the checklist passes on all 8 runs.
 4. **Release:** tag `v1.0.0`. CI builds and signs, publishes a GitHub Release with the packages, checksums, `latest.json` and release notes, and the user guide is published.
@@ -197,7 +197,7 @@ The guide is in `docs/user-guide/`, written in Markdown and also built into a He
 - [ ] The `axe-core` checks pass. The Orca walkthrough completes, with known WebKitGTK gaps recorded.
 - [ ] Every performance budget in §6 is met. The 8-hour soak test and the crash drills pass.
 - [ ] The release checklist passes on all 8 QA runs.
-- [ ] Signed AppImage, `.deb` and `.rpm` files are published, with checksums. AppImage auto-update works from RC to final.
+- [ ] Signed AppImage, `.deb` and `.rpm` files are published, with checksums. Updating from inside the app works from RC to final for the AppImage, the `.deb` and the `.rpm`.
 - [ ] No network traffic happens with publishing unused and updates off. This is checked by running the e2e suite inside a network namespace with no network and confirming nothing fails.
 
 ## 11. Tasks

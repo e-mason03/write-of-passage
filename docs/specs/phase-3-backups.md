@@ -102,7 +102,7 @@ The configuration is in `settings.json`:
 ```
 <location>/wop-backup-<library_id>/
   2026-11-27T22-00-00Z_hourly/
-    library/                 ← copy of the library (excluding .wop/index.sqlite*, .wop/trash is included)
+    library/                 ← copy of the library (excluding .wop/index.sqlite* and the lock files .wop/app.lock and .wop/backup.lock; .wop/trash is included)
     index.sqlite             ← consistent snapshot (VACUUM INTO)
     manifest.json
   2026-11-28T09-00-00Z_daily/
@@ -133,8 +133,8 @@ The configuration is in `settings.json`:
 
 ### 3.3 Scheduler
 
-- A Tokio task in the backend wakes every minute and checks `state.json`. It runs the hourly backup if 60 minutes or more have passed since the last success and the library changed since then.
-- **Change detection:** a fingerprint (a BLAKE3 hash of the sorted list of every file's path, size and `mtime_ns`) is compared with the one recorded in `state.json` for the last snapshot. This catches edits, deletions and renames. The fingerprint comes from walking the library, not from the index, so it also works in headless mode when the index is out of date. It runs the daily backup at or after `daily_at` if none has run today.
+- A Tokio task in the backend wakes every minute and checks `state.json`. It runs the hourly backup if 60 minutes or more have passed since the last success and the library changed since then. It runs the daily backup at or after `daily_at` if none has run today.
+- **Change detection:** a fingerprint (a BLAKE3 hash of the sorted list of path, size and `mtime_ns`) is compared with the one recorded in `state.json` for the last snapshot. It covers exactly the files a snapshot copies (§3.2), so the index and lock files, which change constantly, are left out. This catches edits, deletions and renames. The fingerprint comes from walking the library, not from the index, so it also works in headless mode when the index is out of date.
 - **Catch-up:** on launch, any missed daily backup runs after a 2-minute delay, so it doesn't compete with startup work.
 - **One backup at a time:** an advisory lock (`flock` on `<location>/wop-backup-<id>/.lock`, plus `.wop/backup.lock` in the library) stops the app and the systemd timer from running at the same time.
 - **Low priority:** the backup runs on a low-priority thread. File copies yield between files, so typing is never affected.
@@ -214,14 +214,14 @@ The restore screen is Settings → Backups → "Restore…".
 ## 8. Encrypted backups (optional)
 
 - **Turning it on** generates an `age` X25519 identity. Its public recipient (`age1…`) is stored in plain text as `backup.recipient` in settings, so encrypting never needs the secret store, and headless runs work without unlocking the keyring or the passphrase file. The identity itself is stored in the secrets module and shown once as a **recovery key**, which the user must confirm having saved: "Without this key your encrypted backups can't be read, even by you."
-- **Encrypted snapshots** are single archives, `<timestamp>_<kind>.tar.zst.age`, with `manifest.json` inside and a plain-text `<timestamp>_<kind>.manifest.sha256` next to them for verification.
+- **Encrypted snapshots** are single archives, `<timestamp>_<kind>.tar.zst.age`, with `manifest.json` inside and a plain-text `<timestamp>_<kind>.tar.zst.age.sha256` next to them, holding the SHA-256 of the archive, for verification.
 - **Hard-link incrementals don't apply** to encrypted backups, so every run is a full archive. The default retention drops to 24 hourly, 7 daily, 4 weekly and 6 monthly, and the settings screen shows the expected disk use.
-- **Verification:** a headless run checks only the archive against its plain-text `.manifest.sha256`. The full check (decrypt, check every file, `integrity_check`) runs the next time the app is open and the identity is available.
+- **Verification:** a headless run checks only the archive against its plain-text `.sha256` file. The full check (decrypt, check every file, `integrity_check`) runs the next time the app is open and the identity is available.
 - **Restore** asks for the recovery key if the identity isn't in the keychain, for example on a new machine.
 
 ## 9. Git mode (stretch goal)
 
-- Settings → Backups → "Keep a git history of the library". This runs `git init` in the library root (through `git2`) and writes a `.gitignore` excluding `.wop/index.sqlite*`, `.wop/history/`, `.wop/trash/` and `.wop/backup.lock`.
+- Settings → Backups → "Keep a git history of the library". This runs `git init` in the library root (through `git2`) and writes a `.gitignore` excluding `.wop/index.sqlite*`, `.wop/history/`, `.wop/trash/`, `.wop/app.lock` and `.wop/backup.lock`.
 - Each hourly backup run also makes a commit if anything changed, with the message `Autosave 2026-11-27 16:00`. The author is "Write of Passage <noreply@localhost>".
 - An optional remote is configured in the same settings screen, with "Push after each commit". Credentials come from the SSH agent, or an HTTPS token from the secrets module.
 - This doesn't replace snapshot backups; it adds to them.
@@ -244,6 +244,7 @@ The restore screen is Settings → Backups → "Restore…".
 - [ ] Deleting `.wop/index.sqlite` keeps every history entry, including snapshot names and reasons (rebuilt from the sidecars).
 - [ ] Deleting a file outside the app, with no other change, triggers the next hourly backup (fingerprint check), including in headless mode.
 - [ ] A headless backup runs while the app is open.
+- [ ] With the app open and idle, hourly checks find no change (the index and lock files aren't fingerprinted).
 - [ ] A document deleted outside the app (with `rm`) can be restored from the latest hourly backup through the UI, with its id and history.
 - [ ] A whole library deleted with `rm -rf` can be restored from a backup to the state of the last hourly backup.
 - [ ] With the drive unplugged for 25 hours (simulated), the overdue warning appears and fallback snapshots are written.

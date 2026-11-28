@@ -261,10 +261,11 @@ The **no-op save rule** gives the plan's "byte-identical" guarantee even for non
 ### 7.2 Renames and moves
 
 - Renaming a document writes the new `title` to the front matter, then renames the file to `sanitize(title).md`. Renaming a folder renames it to `sanitize(name)`. Renaming a project does the same and also updates `name` in `.project.json`. `sanitize` works like this:
+  - A name made only of dots, slashes and spaces is rejected first.
   - `/` becomes `-` and control characters are removed.
   - Leading dots and spaces are removed, so a name can never become a hidden dot-file or clash with `.wop/`.
   - The name is cut to 200 bytes, on a UTF-8 character boundary.
-  - A name that's empty after this (for example only dots or slashes) is rejected.
+  - A name that's empty after this (for example only control characters) is rejected.
   - If the name is taken, ` (2)`, ` (3)` and so on are appended.
 - Moving a document or folder is a `rename(2)` within the library, plus an update to the `order` of the old and new parents.
 - **Nothing in the app refers to a document by path.** Paths are looked up in the index by id.
@@ -272,7 +273,7 @@ The **no-op save rule** gives the plan's "byte-identical" guarantee even for non
 ### 7.3 Ids
 
 - On scan, a `.md` file with no `id` is given one, written into its front matter with the safe-write routine. Only the `id:` line is inserted (creating the front matter if there is none). The body and the other keys are never rewritten.
-- If two files have the same `id` (for example a copy made in the file manager), the one whose path matches the index keeps it. If neither does, the file with the older creation time keeps it, and after that the one whose path sorts first. The other file gets a new id, and the event is logged.
+- If two files have the same `id` (for example a copy made in the file manager), the one whose path matches the index keeps it. If neither does, the file with the older creation time keeps it (from `statx`, where the file system records it), and otherwise the one whose path sorts first. The other file gets a new id, and the event is logged.
 - The library folder belongs to the app, so adding ids is acceptable. The user guide says so.
 
 ### 7.4 SQLite index
@@ -362,7 +363,7 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 - **Safe-write fault injection:** a test helper kills a child process at each step of `safe_write` (using `fail` crate failpoints). After a kill at any point, the target holds either the complete old content or the complete new content, never anything else.
 - **Watcher tests:** an external write, a delete, and a rename into and out of the library are each picked up within 1 second, and neither the app's own writes nor writes inside `.wop/` trigger events.
 - **Index tests:** after a rebuild, the result is identical to an incremental build of the same files, including trash state. A corrupt index is rebuilt automatically.
-- **Library structure tests:** root-level files appear in Unsorted, `sanitize` handles leading dots and multi-byte characters at the 200-byte cut, and duplicate ids are resolved by the rule in §7.3 whatever the scan order.
+- **Library structure tests:** root-level files appear in Unsorted, `sanitize` handles leading dots and multi-byte characters at the 200-byte cut and rejects names made only of dots, slashes and spaces, and duplicate ids are resolved by the rule in §7.3 whatever the scan order.
 - **Frontend:** AST ⇄ ProseMirror mapping tests (the editor schema itself is in Phase 2; the mapping functions and their tests are written here).
 
 ## 11. Acceptance criteria

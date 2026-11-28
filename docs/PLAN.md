@@ -259,7 +259,7 @@ The folder layout is the same as Option A, but each document is a `.wop.json` fi
 
 | Layer | Frequency | What it does | Retention |
 |---|---|---|---|
-| **Autosave** | ~2 s after typing stops, plus on blur and on close | Writes the current document safely (§5.1) | — |
+| **Autosave** | ~2 s after typing stops, and at most every 10 s during continuous typing, plus on blur and on close | Writes the current document safely (§5.1) | — |
 | **Local version history** | On significant changes (every 10 min while editing, or on close) | Snapshots the document's Markdown into `.wop/history/`. Shown as "Version history" in the editor, with diff and restore. | Every snapshot for 48 h, then hourly for 7 days, then daily for 30 days |
 | **Periodic library backup** | Hourly (incremental) and daily (full), configurable | Copies the whole library to a **separate backup location**: an external drive, a NAS, or a sync folder. | Grandfather-father-son rotation: 24 hourly, 7 daily, 4 weekly, 12 monthly |
 | **Manual export** | On demand | "Export library as .zip" | User-managed |
@@ -298,7 +298,7 @@ Each phase links to its detailed spec. The rough sizes are estimates for one dev
 | **[4. Goals](specs/phase-4-goals.md)** | `daily_stats` tracking, goal CRUD, progress, streaks, history chart | Goals across all scopes and periods are computed correctly (unit tests around week, month and year boundaries and time zones) |
 | **[5. Export framework](specs/phase-5-export-framework.md)** | Project compiler (one document, renumbered footnotes), converter pipeline, preview pane, publish log, target credentials (via the Phase 3 secrets module), custom-endpoint target with WordPress, Ghost and Micropub presets | A compiled project is published to a test WordPress or Ghost instance from the preview |
 | **[6. Substack + Instagram](specs/phase-6-substack-and-instagram.md)** | Substack copy/open flow; Instagram image-card renderer, image hosting configuration and Graph API publishing | A carousel post is published to a test Instagram Business account |
-| **[7. Polish + 1.0](specs/phase-7-polish-and-release.md)** | Onboarding, import from Google Docs (.docx and Takeout via `mammoth`; images are dropped with a notice), accessibility pass, opt-in update checks with AppImage auto-update, Linux packaging (AppImage, `.deb`, `.rpm`) | 1.0 release for Linux |
+| **[7. Polish + 1.0](specs/phase-7-polish-and-release.md)** | Onboarding, import from Google Docs (.docx and Takeout via `mammoth`; images are dropped with a notice), accessibility pass, opt-in update checks with in-app updates for every package format, Linux packaging (AppImage, `.deb`, `.rpm`) | 1.0 release for Linux |
 
 ## 7. Proposed repository layout
 
