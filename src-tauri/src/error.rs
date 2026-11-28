@@ -10,6 +10,10 @@ pub enum ErrorCode {
     LibraryInvalid,
     LibraryExists,
     SettingsInvalid,
+    LibraryNotOpen,
+    DocNotFound,
+    DocConflict,
+    NameInvalid,
     Io,
     Internal,
 }
@@ -53,6 +57,16 @@ impl From<std::io::Error> for AppError {
         Self::new(
             ErrorCode::Io,
             "A file operation failed. See the log for details.",
+        )
+    }
+}
+
+impl From<rusqlite::Error> for AppError {
+    fn from(err: rusqlite::Error) -> Self {
+        tracing::error!(error = %err, "index operation failed");
+        Self::new(
+            ErrorCode::Internal,
+            "The library index failed. See the log for details.",
         )
     }
 }

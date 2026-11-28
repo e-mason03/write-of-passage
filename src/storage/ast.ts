@@ -2,6 +2,8 @@
 
 export type Document = { meta: Meta, blocks: Array<Block>, footnotes: Array<Footnote>, };
 
+export type DocBody = { blocks: Array<Block>, footnotes: Array<Footnote>, };
+
 export type Meta = { id: string | null, title: string | null, font: string | null, size: number | null, created: string | null, last_device: string | null, extra: Array<ExtraKey>, };
 
 export type ExtraKey = { key: string, source: string, };

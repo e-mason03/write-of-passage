@@ -14,6 +14,14 @@ pub struct Document {
     pub footnotes: Vec<Footnote>,
 }
 
+/// A document without its front matter, as the editor loads and saves it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[cfg_attr(test, derive(TS))]
+pub struct DocBody {
+    pub blocks: Vec<Block>,
+    pub footnotes: Vec<Footnote>,
+}
+
 /// Front matter. Values that don't fit a known key's type are kept in `extra`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[cfg_attr(test, derive(TS))]
@@ -193,6 +201,7 @@ mod bindings {
         let cfg = ts_rs::Config::new().with_large_int("number");
         let decls = [
             Document::decl(&cfg),
+            DocBody::decl(&cfg),
             Meta::decl(&cfg),
             ExtraKey::decl(&cfg),
             Block::decl(&cfg),
