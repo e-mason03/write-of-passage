@@ -279,6 +279,15 @@ pub fn trash_empty(state: State<AppState>) -> AppResult<usize> {
 }
 
 #[tauri::command]
+pub fn node_set_count_doc(
+    state: State<AppState>,
+    container_id: String,
+    doc_id: Option<String>,
+) -> AppResult<()> {
+    library(&state)?.set_count_doc(&container_id, doc_id.as_deref())
+}
+
+#[tauri::command]
 pub fn project_presets_get(
     state: State<AppState>,
     project_id: String,

@@ -20,6 +20,7 @@ import { useWorkspace, useWorkspaceApi } from "../../app/workspace";
 import { UNSORTED_ID, type NodeKind, type TreeSort } from "../../lib/ipc";
 import type { TreeActions } from "../../library/actions";
 import {
+  defaultFolder,
   filterTree,
   findNode,
   parentOf,
@@ -28,7 +29,14 @@ import {
 } from "../../library/tree";
 import { useSettings } from "../../settings/context";
 import { MoveDialog } from "./MoveDialog";
-import { buildRows, isLibraryRow, type Row } from "./rows";
+import {
+  TRASH_ID,
+  buildRows,
+  canDrop,
+  isDraggable,
+  isLibraryRow,
+  type Row,
+} from "./rows";
 import { SearchPanel } from "./SearchPanel";
 
 const ROW_HEIGHT = 28;
@@ -209,10 +217,7 @@ export function ProjectsPanel({
   /** Where Ctrl+N and "New document" put things: the selected folder, or the open document's. */
   const targetFolder = useCallback((): string => {
     const st = ws.getState();
-    const sel = st.selectedId ? findNode(st.tree, st.selectedId) : null;
-    if (sel && sel.kind !== "document") return sel.id;
-    const ref = sel?.id ?? st.openId;
-    return (ref && parentOf(st.tree, ref)?.id) ?? st.tree[0]?.id ?? UNSORTED_ID;
+    return defaultFolder(st.tree, st.selectedId, st.openId);
   }, [ws]);
 
   useEffect(() => {
@@ -288,9 +293,24 @@ export function ProjectsPanel({
       },
       {
         label: "Move to…",
-        disabled: unsorted || row.kind === "project",
+        disabled: unsorted,
         onSelect: () => setMoving(id),
       },
+      // The status bar can count a folder as one chosen document (Settings → Editor).
+      ...(row.kind === "document"
+        ? pathTo(tree, id)
+            .slice(0, -1)
+            .filter((c) => c.id !== UNSORTED_ID)
+            .reverse()
+            .map((c) => ({
+              label:
+                c.count_doc === id
+                  ? `Stop counting this for “${c.name}”`
+                  : `Count this for “${c.name}”`,
+              onSelect: () =>
+                void actions.setCountDoc(c.id, c.count_doc === id ? null : id),
+            }))
+        : []),
       {
         label: "Reveal in file manager",
         onSelect: () => void actions.reveal(id),
@@ -335,7 +355,8 @@ export function ProjectsPanel({
     }
     if (!node || !row) return;
     const real = isLibraryRow(row.id) && row.nodeId !== UNSORTED_ID;
-    if (e.key === "Enter") {
+    // Plain Enter only: Ctrl+Shift+Enter (focus mode) goes on to the window.
+    if (e.key === "Enter" && !e.ctrlKey && !e.altKey && !e.shiftKey) {
       stop();
       if (row.kind === "document") ws.getState().open(row.nodeId);
       else activate(node);
@@ -380,9 +401,6 @@ export function ProjectsPanel({
     else if (row.kind !== "trashed") node.toggle();
   };
 
-  const canDrag = (row: Row) =>
-    isLibraryRow(row.id) && (row.kind === "document" || row.kind === "folder");
-
   const disableDrop = ({
     parentNode,
     dragNodes,
@@ -390,18 +408,15 @@ export function ProjectsPanel({
     parentNode: NodeApi<Row>;
     dragNodes: NodeApi<Row>[];
   }) => {
-    const target = parentNode?.isRoot ? null : parentNode?.data;
-    // Only projects live at the top, and nothing goes into Recent or Trash.
-    if (!target || !isLibraryRow(target.id) || target.kind === "document")
-      return true;
-    return dragNodes.some((d) => {
-      if (!canDrag(d.data)) return true;
-      if (d.data.kind === "folder" && target.nodeId === UNSORTED_ID)
-        return true;
-      // Name and date sorts only change the view, so reordering waits for Manual.
-      if (sort !== "manual" && d.parent?.id === target.id) return true;
-      return false;
-    });
+    const target = !parentNode || parentNode.isRoot ? null : parentNode.data;
+    return dragNodes.some(
+      (d) =>
+        !canDrop(
+          d.data,
+          { parent: d.parent && !d.parent.isRoot ? d.parent.id : null, sort },
+          target,
+        ),
+    );
   };
 
   const hasProjects = tree.some((p) => p.id !== UNSORTED_ID);
@@ -516,29 +531,37 @@ export function ProjectsPanel({
           disableEdit={(row) =>
             !isLibraryRow(row.id) || row.nodeId === UNSORTED_ID
           }
-          disableDrag={(row) => !canDrag(row)}
+          disableDrag={(row) => !isDraggable(row)}
           disableDrop={disableDrop}
           selection={openId ?? undefined}
           onToggle={onToggle}
           onActivate={activate}
-          onFocus={(node) =>
+          onFocus={(node) => {
+            const real = isLibraryRow(node.id);
+            const container = real && node.data.kind !== "document";
             ws.getState().set({
-              selectedId: isLibraryRow(node.id) ? node.data.nodeId : null,
-            })
-          }
+              selectedId: real ? node.data.nodeId : null,
+              // A focused project or folder shows its count in the status bar.
+              statusFolder: container ? node.data.nodeId : null,
+            });
+          }}
           onRename={({ id, name }) => {
             void actions.rename(id, name);
           }}
           onMove={({ dragIds, parentId, index }) => {
             const id = dragIds[0];
-            if (!id || !parentId) return;
-            const parent = findNode(ws.getState().tree, parentId);
+            if (!id) return;
+            // No parent: the top level, where a folder becomes a project.
+            const to = parentId ?? "";
+            const parent = to ? findNode(ws.getState().tree, to) : null;
             const siblings = parent?.children.map((c) => c.id) ?? [];
             const at =
               sort === "manual"
                 ? adjustMoveIndex({ index, dragIds, siblingIds: siblings })
                 : siblings.length;
-            void actions.move(id, parentId, at);
+            if (id.startsWith(TRASH_ID))
+              void actions.restoreTo(id.slice(TRASH_ID.length), to, at);
+            else void actions.move(id, to, at);
           }}
           onContextMenu={(e) => {
             const el = (e.target as HTMLElement).closest("[data-row-id]");
@@ -571,7 +594,7 @@ export function ProjectsPanel({
           id={moving}
           onClose={() => setMoving(null)}
           onMove={(to) => {
-            const target = findNode(tree, to);
+            const target = to ? findNode(tree, to) : null;
             setMoving(null);
             void actions.move(moving, to, target?.children.length ?? 0);
           }}

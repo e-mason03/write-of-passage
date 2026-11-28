@@ -46,4 +46,13 @@ describe("block styles", () => {
       new Set(["h1", "h2", "h3", "quote"]),
     );
   });
+
+  it("disables lists inside quotes, which can't hold them", () => {
+    editor = makeEditor({
+      type: "doc",
+      content: [{ type: "blockquote", content: [p("quoted")] }],
+    });
+    editor.commands.setTextSelection(3);
+    expect(disabledStyles(editor)).toEqual(new Set(["bullet", "ordered"]));
+  });
 });

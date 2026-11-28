@@ -190,10 +190,23 @@ pub struct TreeState {
     pub sort: TreeSort,
 }
 
+/// What the status bar counts for a selected project or folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum FolderCount {
+    #[default]
+    Sum,
+    Largest,
+    Smallest,
+    /// The document chosen for each folder (`count_doc` in its file).
+    Chosen,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct ViewSettings {
     pub show_word_counts: bool,
+    pub folder_count: FolderCount,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -656,6 +669,7 @@ mod tests {
         assert!(s.editor.autolink && s.editor.smart_quotes && s.editor.focus_dim);
         assert!(!s.editor.typewriter);
         assert!(!s.view.show_word_counts);
+        assert_eq!(s.view.folder_count, FolderCount::Sum);
         let h = &s.editor.header_presets;
         assert_eq!((h.h1.size_em, h.h1.weight, h.h1.italic), (2.0, 700, false));
         assert_eq!((h.h2.size_em, h.h2.weight, h.h2.italic), (1.5, 600, false));
@@ -692,6 +706,7 @@ mod tests {
             json!({ "editor": { "header_presets": { "h2": { "size_em": 40.0 } } } }),
             json!({ "editor": { "header_presets": { "h3": { "case": "wavy" } } } }),
             json!({ "tree_state": { "lib": { "sort": "random" } } }),
+            json!({ "view": { "folder_count": "median" } }),
         ] {
             assert_eq!(
                 store.update(patch.clone()).unwrap_err().code,

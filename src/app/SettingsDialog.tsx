@@ -1,3 +1,4 @@
+import type { FolderCount } from "../lib/ipc";
 import type { Variant } from "../theme/tokens";
 import { useSettings } from "../settings/context";
 import { Appearance } from "./Appearance";
@@ -52,10 +53,22 @@ export function SettingsDialog({
   );
 }
 
+const FOLDER_RULES: { value: FolderCount; label: string }[] = [
+  { value: "sum", label: "The sum of all its documents" },
+  { value: "largest", label: "Its largest document" },
+  { value: "smallest", label: "Its smallest document" },
+  {
+    value: "chosen",
+    label:
+      "A document you choose (a document's context menu → Count this for …)",
+  },
+];
+
 function EditorSettingsPanel() {
   const editor = useSettings((s) => s.settings.editor);
   const update = useSettings((s) => s.update);
   const error = useSettings((s) => s.error);
+  const folderCount = useSettings((s) => s.settings.view.folder_count);
   const toggle = (
     key: "autolink" | "smart_quotes" | "focus_dim" | "typewriter",
     label: string,
@@ -80,6 +93,24 @@ function EditorSettingsPanel() {
         "typewriter",
         "Typewriter scrolling (keep the current line centred)",
       )}
+      <h3>Folder word count</h3>
+      <p className="muted">
+        What the status bar shows when a project or folder is selected in the
+        tree.
+      </p>
+      <div role="radiogroup" aria-label="Folder word count">
+        {FOLDER_RULES.map((r) => (
+          <label key={r.value} className="check">
+            <input
+              type="radio"
+              name="folder-count"
+              checked={folderCount === r.value}
+              onChange={() => void update({ view: { folder_count: r.value } })}
+            />{" "}
+            {r.label}
+          </label>
+        ))}
+      </div>
       <h3>Pages</h3>
       <label>
         Words per page{" "}

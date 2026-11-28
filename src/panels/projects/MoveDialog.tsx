@@ -23,6 +23,9 @@ function targets(tree: TreeNode[], moving: TreeNode): Target[] {
   walk(tree, 0);
   if (moving.kind === "document" && !tree.some((p) => p.id === UNSORTED_ID))
     out.push({ id: UNSORTED_ID, name: "Unsorted", depth: 0 });
+  // A folder at the top level becomes a project ("" is the top level).
+  if (moving.kind === "folder")
+    out.push({ id: "", name: "Top level (as a project)", depth: 0 });
   return out;
 }
 
@@ -42,14 +45,14 @@ export function MoveDialog({
     () => (moving ? targets(tree, moving) : []),
     [tree, moving],
   );
-  const [choice, setChoice] = useState(list[0]?.id ?? "");
+  const [choice, setChoice] = useState<string | null>(list[0]?.id ?? null);
   if (!moving) return null;
   return (
     <Modal title={`Move “${moving.name}”`} onClose={onClose} className="small">
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (choice) onMove(choice);
+          if (choice !== null) onMove(choice);
         }}
       >
         {/* Radios rather than a <select>: GTK's native list blocks WebDriver. */}
@@ -57,7 +60,7 @@ export function MoveDialog({
           <legend>To</legend>
           {list.map((t) => (
             <label
-              key={t.id}
+              key={t.id || "top"}
               className="check"
               style={{ paddingLeft: `${t.depth * 1.2}em` }}
             >
@@ -73,7 +76,7 @@ export function MoveDialog({
           ))}
         </fieldset>
         <div className="row">
-          <button className="primary" type="submit" disabled={!choice}>
+          <button className="primary" type="submit" disabled={choice === null}>
             Move
           </button>
           <button type="button" onClick={onClose}>

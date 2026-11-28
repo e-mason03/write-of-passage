@@ -1,6 +1,11 @@
 // Views of the library tree: sorting, filtering, lookups and quick open
 // (Phase 2 spec §4). None of these change the manual `order`.
-import { UNSORTED_ID, type TreeNode, type TreeSort } from "../lib/ipc";
+import {
+  UNSORTED_ID,
+  type FolderCount,
+  type TreeNode,
+  type TreeSort,
+} from "../lib/ipc";
 
 /** Lower-case without accents, so "Cafe" matches "Café". */
 export function fold(s: string): string {
@@ -135,6 +140,47 @@ export function quickOpen(
     .map((x) => x.hit);
 }
 
-export function isUnsorted(id: string | null | undefined): boolean {
-  return id === UNSORTED_ID;
+/**
+ * The words the status bar shows for a project or folder: the sum of its
+ * documents, its largest or smallest, or the one chosen for it (the sum
+ * when none is chosen). `chosen` names the document used, if one was.
+ */
+export function folderCount(
+  node: TreeNode,
+  rule: FolderCount,
+): { words: number; documents: number; chosen: string | null } {
+  const docs: TreeNode[] = [];
+  const walk = (n: TreeNode) =>
+    n.children.forEach((c) => (c.kind === "document" ? docs.push(c) : walk(c)));
+  walk(node);
+  const sum = {
+    words: docs.reduce((t, d) => t + d.word_count, 0),
+    documents: docs.length,
+    chosen: null,
+  };
+  if (!docs.length) return sum;
+  let pick: TreeNode | undefined;
+  if (rule === "largest")
+    pick = docs.reduce((a, b) => (b.word_count > a.word_count ? b : a));
+  else if (rule === "smallest")
+    pick = docs.reduce((a, b) => (b.word_count < a.word_count ? b : a));
+  else if (rule === "chosen") pick = docs.find((d) => d.id === node.count_doc);
+  return pick
+    ? { words: pick.word_count, documents: docs.length, chosen: pick.name }
+    : sum;
+}
+
+/**
+ * Where a new document goes (Ctrl+N): the selected folder, else the folder of
+ * the selected or open document, else the first project, else Unsorted.
+ */
+export function defaultFolder(
+  tree: TreeNode[],
+  selectedId: string | null,
+  openId: string | null,
+): string {
+  const sel = selectedId ? findNode(tree, selectedId) : null;
+  if (sel && sel.kind !== "document") return sel.id;
+  const ref = sel?.id ?? openId;
+  return (ref && parentOf(tree, ref)?.id) ?? tree[0]?.id ?? UNSORTED_ID;
 }

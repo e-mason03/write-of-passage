@@ -29,10 +29,12 @@ export function blockStyleAt(editor: Editor): BlockStyle {
   return "paragraph";
 }
 
-/** Headings and quotes can't go inside list items. */
+/** Headings and quotes can't go inside list items, and lists can't go inside quotes. */
 export function disabledStyles(editor: Editor): Set<BlockStyle> {
-  const inList = listDepth(editor.state.selection.$from) > 0;
-  return new Set(inList ? ["h1", "h2", "h3", "quote"] : []);
+  if (listDepth(editor.state.selection.$from) > 0)
+    return new Set(["h1", "h2", "h3", "quote"]);
+  if (blockStyleAt(editor) === "quote") return new Set(["bullet", "ordered"]);
+  return new Set();
 }
 
 export function applyBlockStyle(editor: Editor, style: BlockStyle): void {

@@ -15,9 +15,13 @@ const DEFAULT_NAMES: Record<NodeKind, string> = {
 export function createActions(ws: WorkspaceApi, ipc: Ipc) {
   const st = () => ws.getState();
 
-  async function run<T>(f: () => Promise<T>): Promise<T | null> {
+  /**
+   * Runs a backend call, showing any error. The result is wrapped because
+   * commands that return nothing resolve with null, which isn't a failure.
+   */
+  async function run<T>(f: () => Promise<T>): Promise<{ value: T } | null> {
     try {
-      return await f();
+      return { value: await f() };
     } catch (e) {
       st().notify(toAppError(e).message);
       await st().refresh();
@@ -38,19 +42,20 @@ export function createActions(ws: WorkspaceApi, ipc: Ipc) {
       kind: NodeKind,
       parentId: string | null,
     ): Promise<TreeNode | null> {
-      const node = await run(() =>
+      const done = await run(() =>
         ipc.nodeCreate(parentId, kind, DEFAULT_NAMES[kind]),
       );
-      if (!node) return null;
-      st().undo.push({ kind: "create", id: node.id });
+      if (!done) return null;
+      st().undo.push({ kind: "create", id: done.value.id });
       await st().refresh();
-      return node;
+      return done.value;
     },
 
     async rename(id: string, name: string): Promise<boolean> {
       const before = findNode(st().tree, id)?.name;
-      const r = await run(() => ipc.nodeRename(id, name));
-      if (!r) return false;
+      const done = await run(() => ipc.nodeRename(id, name));
+      if (!done) return false;
+      const r = done.value;
       if (before !== undefined && before !== r.node.name)
         st().undo.push({ kind: "rename", id, from: before });
       st().editorHooks?.renamed(id, r.node.name, r.hash);
@@ -67,27 +72,27 @@ export function createActions(ws: WorkspaceApi, ipc: Ipc) {
         await st().refresh();
         return false;
       }
+      // A project has no parent: undoing its move puts it back at the top level ("").
       const from = parentOf(tree, id);
       const fromIndex = from?.children.findIndex((c) => c.id === id) ?? 0;
       const ok = await run(() => ipc.nodeMove(id, parentId, index));
       if (ok === null) return false;
-      if (from)
-        st().undo.push({
-          kind: "move",
-          id,
-          parentId: from.id,
-          index: fromIndex,
-        });
+      st().undo.push({
+        kind: "move",
+        id,
+        parentId: from?.id ?? "",
+        index: fromIndex,
+      });
       await st().refresh();
       return true;
     },
 
     async duplicate(id: string): Promise<TreeNode | null> {
-      const node = await run(() => ipc.nodeDuplicate(id));
-      if (!node) return null;
-      st().undo.push({ kind: "duplicate", id: node.id });
+      const done = await run(() => ipc.nodeDuplicate(id));
+      if (!done) return null;
+      st().undo.push({ kind: "duplicate", id: done.value.id });
       await st().refresh();
-      return node;
+      return done.value;
     },
 
     async trash(id: string): Promise<boolean> {
@@ -97,6 +102,32 @@ export function createActions(ws: WorkspaceApi, ipc: Ipc) {
       st().undo.push({ kind: "trash", id });
       await st().refresh();
       return true;
+    },
+
+    /** Restores a Trash entry into `parentId` ("" for the top level) at `index`. */
+    async restoreTo(
+      id: string,
+      parentId: string,
+      index: number,
+    ): Promise<boolean> {
+      const ok = await run(async () => {
+        const node = await ipc.trashRestore(id);
+        // A project restored to the top level is already where it was dropped.
+        if (!(parentId === "" && node.kind === "project"))
+          await ipc.nodeMove(id, parentId, index);
+      });
+      if (ok === null) return false;
+      st().undo.push({ kind: "restore", id });
+      await st().refresh();
+      return true;
+    },
+
+    async setCountDoc(
+      containerId: string,
+      docId: string | null,
+    ): Promise<void> {
+      await run(() => ipc.nodeSetCountDoc(containerId, docId));
+      await st().refresh();
     },
 
     async restore(id: string): Promise<void> {

@@ -48,6 +48,9 @@ export interface HeaderPresets {
 
 export type TreeSort = "manual" | "name" | "modified";
 
+/** What the status bar counts for a selected project or folder. */
+export type FolderCount = "sum" | "largest" | "smallest" | "chosen";
+
 export interface TreeState {
   expanded: string[];
   sort: TreeSort;
@@ -80,7 +83,7 @@ export interface Settings {
   };
   /** By library id. */
   tree_state: Record<string, TreeState>;
-  view: { show_word_counts: boolean };
+  view: { show_word_counts: boolean; folder_count: FolderCount };
 }
 
 export type DeepPartial<T> = {
@@ -125,6 +128,8 @@ export interface TreeNode {
   word_count: number;
   /** ms since the epoch; for a project or folder, the latest in its subtree. */
   modified: number;
+  /** For a project or folder: the document chosen to stand for its word count. */
+  count_doc?: string | null;
   children: TreeNode[];
 }
 
@@ -264,6 +269,8 @@ export function createIpc(call: Invoke) {
     nodeDuplicate: (id: string) => send<TreeNode>("node_duplicate", { id }),
     nodeTrash: (id: string) => send<void>("node_trash", { id }),
     nodeReveal: (id: string) => send<void>("node_reveal", { id }),
+    nodeSetCountDoc: (containerId: string, docId: string | null) =>
+      send<void>("node_set_count_doc", { containerId, docId }),
     trashList: () => send<TrashItem[]>("trash_list"),
     trashRestore: (id: string) => send<TreeNode>("trash_restore", { id }),
     trashDelete: (id: string) => send<void>("trash_delete", { id }),

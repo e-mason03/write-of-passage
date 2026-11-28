@@ -442,3 +442,28 @@
 .diff-pad {
   background: var(--wop-surface);
 }
+
+/* Focus mode's way out, quiet until hovered. */
+.focus-exit {
+  position: absolute;
+  top: 12px;
+  right: 16px;
+  z-index: 10;
+  border: none;
+  background: none;
+  color: var(--wop-text-muted);
+  font-size: 12px;
+  opacity: 0.7;
+}
+.focus-exit:hover,
+.focus-exit:focus-visible {
+  opacity: 1;
+  color: var(--wop-text);
+}
+kbd {
+  font: 11px var(--ui-font);
+  border: 1px solid var(--wop-border);
+  border-radius: 4px;
+  padding: 1px 5px;
+  background: var(--wop-surface);
+}

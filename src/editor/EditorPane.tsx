@@ -141,13 +141,19 @@ export function EditorPane({ libraryId }: { libraryId: string }) {
       const rect = scroller.getBoundingClientRect();
       scroller.scrollBy({ top: coords.top - (rect.top + rect.height / 2) });
     };
+    // Using the editor puts the open document's counts back in the status bar.
+    const onFocus = () => {
+      if (ws.getState().statusFolder) ws.getState().set({ statusFolder: null });
+    };
     editor.on("update", onUpdate);
     editor.on("selectionUpdate", onSelection);
+    editor.on("focus", onFocus);
     return () => {
       editor.off("update", onUpdate);
       editor.off("selectionUpdate", onSelection);
+      editor.off("focus", onFocus);
     };
-  }, [editor, session, recount, live, scroller]);
+  }, [editor, session, recount, live, scroller, ws]);
 
   // The session saves when the pane goes away; tree operations reach it through hooks.
   useEffect(() => {
@@ -414,6 +420,15 @@ export function EditorPane({ libraryId }: { libraryId: string }) {
         />
       )}
       {open && <FootnoteBanner editor={editor} />}
+      {focusMode && (
+        <button
+          className="focus-exit"
+          onClick={() => ws.getState().set({ focusMode: false })}
+          title="Leave focus mode"
+        >
+          <kbd>Esc</kbd> to leave focus mode
+        </button>
+      )}
       {quitBlocked && (
         <div className="banner" role="alert">
           <span>Your latest changes haven't been saved.</span>

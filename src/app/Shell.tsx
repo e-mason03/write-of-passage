@@ -9,12 +9,14 @@ import { statusText } from "../editor/status";
 import { onEvent } from "../lib/events";
 import { ipc, type LibraryInfo, type UnsavedMirror } from "../lib/ipc";
 import { createActions } from "../library/actions";
-import { findNode } from "../library/tree";
+import { defaultFolder, findNode, folderCount } from "../library/tree";
+import type { FolderCount } from "../lib/ipc";
 import { ProjectsPanel } from "../panels/projects/ProjectsPanel";
 import { useSettings } from "../settings/context";
 import type { Variant } from "../theme/tokens";
 import { clampPanel, panelShortcut } from "./layout";
 import { QuickOpen } from "./QuickOpen";
+import { ShortcutsDialog } from "./Shortcuts";
 import { SettingsDialog } from "./SettingsDialog";
 import {
   WorkspaceContext,
@@ -24,6 +26,13 @@ import {
 } from "./workspace";
 
 type Side = "left" | "right";
+
+const FOLDER_RULE_TEXT: Record<FolderCount, string> = {
+  sum: "sum",
+  largest: "largest document",
+  smallest: "smallest document",
+  chosen: "chosen document",
+};
 
 /** The main window: Projects, editor area, Goals and the status bar (Phase 0 §6, Phase 2). */
 export function Shell({
@@ -59,6 +68,9 @@ function ShellInner({
   const notice = useWorkspace((s) => s.notice);
   const status = useWorkspace((s) => s.status);
   const tree = useWorkspace((s) => s.tree);
+  const statusFolder = useWorkspace((s) => s.statusFolder);
+  const shortcutsOpen = useWorkspace((s) => s.shortcutsOpen);
+  const folderRule = useSettings((s) => s.settings.view.folder_count);
   const [recovered, setRecovered] = useState<UnsavedMirror[]>([]);
   const [showError, setShowError] = useState(false);
   const [drag, setDrag] = useState<{
@@ -143,11 +155,26 @@ function ShellInner({
       } else if (!e.shiftKey && key === "p") {
         e.preventDefault();
         ws.getState().set({ quickOpen: true });
+      } else if (!e.shiftKey && key === "/") {
+        e.preventDefault();
+        ws.getState().set({ shortcutsOpen: !ws.getState().shortcutsOpen });
+      } else if (
+        !e.shiftKey &&
+        key === "n" &&
+        (layout.left_collapsed || ws.getState().focusMode)
+      ) {
+        // With the Projects panel hidden there's no rename box, so the new
+        // document is named "Untitled" and opens straight away.
+        e.preventDefault();
+        const st = ws.getState();
+        void actions
+          .create("document", defaultFolder(st.tree, st.selectedId, st.openId))
+          .then((node) => node && ws.getState().open(node.id));
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [layout, update, ws]);
+  }, [layout, update, ws, actions]);
 
   const width = (side: Side) =>
     drag?.side === side
@@ -195,6 +222,8 @@ function ShellInner({
   });
 
   const text = status ? statusText(status, wordsPerPage) : null;
+  const folder = statusFolder ? findNode(tree, statusFolder) : null;
+  const folderStat = folder ? folderCount(folder, folderRule) : null;
   const saveError = status?.save.kind === "error" ? status.save.error : null;
   const first = recovered[0];
 
@@ -234,10 +263,10 @@ function ShellInner({
             aria-label="Show Projects panel"
             title="Show (Ctrl+\)"
           >
+            Projects
             <span className="arrow" aria-hidden="true">
               ›
             </span>
-            Projects
           </button>
         ) : (
           <>
@@ -307,22 +336,43 @@ function ShellInner({
       {!focusMode && (
         <footer className="statusbar">
           <span title={library.path}>{library.name}</span>
-          {text && (
-            <span className="counts" aria-label="Document statistics">
-              <span>{text.words}</span> · <span>{text.chars}</span> ·{" "}
-              <span>{text.pages}</span> ·{" "}
-              {saveError ? (
-                <button
-                  className="link-button"
-                  onClick={() => setShowError(!showError)}
-                  aria-expanded={showError}
-                >
-                  {text.save}
-                </button>
-              ) : (
-                <span className="save-state">{text.save}</span>
-              )}
+          {folder && folderStat ? (
+            <span className="counts" aria-label="Folder statistics">
+              <span>{folder.name}</span> ·{" "}
+              <span>
+                {folderStat.words.toLocaleString("en")} word
+                {folderStat.words === 1 ? "" : "s"}
+              </span>{" "}
+              ·{" "}
+              <span>
+                {(folderStat.words / Math.max(1, wordsPerPage)).toFixed(1)}{" "}
+                pages
+              </span>{" "}
+              ·{" "}
+              <span>
+                {folderStat.chosen
+                  ? `${FOLDER_RULE_TEXT[folderRule]}: “${folderStat.chosen}”`
+                  : `${folderRule === "chosen" ? "no document chosen, so " : ""}sum of ${folderStat.documents} document${folderStat.documents === 1 ? "" : "s"}`}
+              </span>
             </span>
+          ) : (
+            text && (
+              <span className="counts" aria-label="Document statistics">
+                <span>{text.words}</span> · <span>{text.chars}</span> ·{" "}
+                <span>{text.pages}</span> ·{" "}
+                {saveError ? (
+                  <button
+                    className="link-button"
+                    onClick={() => setShowError(!showError)}
+                    aria-expanded={showError}
+                  >
+                    {text.save}
+                  </button>
+                ) : (
+                  <span className="save-state">{text.save}</span>
+                )}
+              </span>
+            )
           )}
           {showError && saveError && (
             <span className="field-error" role="alert">
@@ -336,6 +386,12 @@ function ShellInner({
             </span>
           )}
           <span className="muted">Backups not set up</span>
+          <button
+            onClick={() => ws.getState().set({ shortcutsOpen: true })}
+            title="Keyboard shortcuts (Ctrl+/)"
+          >
+            Shortcuts
+          </button>
           <button
             onClick={() =>
               ws
@@ -353,6 +409,11 @@ function ShellInner({
         </div>
       )}
       {quickOpen && <QuickOpen />}
+      {shortcutsOpen && (
+        <ShortcutsDialog
+          onClose={() => ws.getState().set({ shortcutsOpen: false })}
+        />
+      )}
       {settings && (
         <SettingsDialog
           windowTheme={windowTheme}

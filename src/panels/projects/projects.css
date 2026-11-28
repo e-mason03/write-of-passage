@@ -51,7 +51,9 @@
   border-radius: 4px;
   white-space: nowrap;
 }
+/* Kept clear of the focus outline, which is drawn inside the row. */
 .tree-row .toggle {
+  margin-left: 6px;
   width: 10px;
   color: var(--wop-text-muted);
   font-size: 10px;

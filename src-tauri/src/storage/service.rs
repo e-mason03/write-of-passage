@@ -54,6 +54,8 @@ pub struct TreeNode {
     pub word_count: u32,
     /// Last modified, in ms since the epoch. For a project or folder, the latest in its subtree.
     pub modified: i64,
+    /// For a project or folder: the document whose count stands for it, if one was chosen.
+    pub count_doc: Option<String>,
     pub children: Vec<TreeNode>,
 }
 
@@ -231,7 +233,25 @@ impl Library {
 
     pub fn tree(&self) -> AppResult<Vec<TreeNode>> {
         let rows = self.lock()?.index.nodes()?;
-        Ok(build_tree(&rows))
+        let mut tree = build_tree(&rows);
+        let paths: HashMap<&str, &str> = rows
+            .iter()
+            .filter(|r| r.kind != Kind::Document)
+            .map(|r| (r.id.as_str(), r.rel_path.as_str()))
+            .collect();
+        fn fill(nodes: &mut [TreeNode], root: &Path, paths: &HashMap<&str, &str>) {
+            for n in nodes {
+                if n.kind == Kind::Document {
+                    continue;
+                }
+                if let Some(rel) = paths.get(n.id.as_str()) {
+                    n.count_doc = super::tree::count_doc(&root.join(rel), n.kind);
+                }
+                fill(&mut n.children, root, paths);
+            }
+        }
+        fill(&mut tree, &self.root, &paths);
+        Ok(tree)
     }
 
     pub fn search(&self, query: &str, limit: u32) -> AppResult<Vec<SearchHit>> {
@@ -486,6 +506,7 @@ pub fn build_tree(rows: &[NodeRow]) -> Vec<TreeNode> {
             name: n.name.clone(),
             word_count,
             modified,
+            count_doc: None,
             children,
         }
     }

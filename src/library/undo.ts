@@ -7,7 +7,9 @@ export type TreeOp =
   | { kind: "duplicate"; id: string }
   | { kind: "rename"; id: string; from: string }
   | { kind: "move"; id: string; parentId: string; index: number }
-  | { kind: "trash"; id: string };
+  | { kind: "trash"; id: string }
+  /** Restored by dragging out of Trash; undone by trashing it again. */
+  | { kind: "restore"; id: string };
 
 export const UNDO_LIMIT = 20;
 
@@ -33,6 +35,7 @@ export async function undoOp(ipc: Ipc, op: TreeOp): Promise<void> {
   switch (op.kind) {
     case "create":
     case "duplicate":
+    case "restore":
       return ipc.nodeTrash(op.id);
     case "rename":
       await ipc.nodeRename(op.id, op.from);

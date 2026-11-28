@@ -14,6 +14,8 @@ import { insertFootnote } from "./extensions/footnotes";
 import { currentSize, setSize, type SizeStep } from "./extensions/size";
 import { BASE_SIZES, FONT_IDS, FONT_LABELS, FONT_STACKS } from "./presets";
 
+const FOOTNOTE = "insert-footnote";
+
 /** The slim bar above the document: block style, document settings, focus mode. */
 export function Toolbar({
   editor,
@@ -37,6 +39,10 @@ export function Toolbar({
     selector: ({ editor: e }) => ({
       style: blockStyleAt(e),
       disabled: disabledStyles(e),
+      // Footnotes go in body text, not inside another footnote.
+      canFootnote:
+        e.state.selection.$to.parent.inlineContent &&
+        e.state.selection.$to.parent.type.name !== "footnote",
     }),
   });
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -64,7 +70,11 @@ export function Toolbar({
       <select
         aria-label="Block style"
         value={state.style}
-        onChange={(e) => applyBlockStyle(editor, e.target.value as BlockStyle)}
+        onChange={(e) => {
+          // "Footnote" inserts one; the menu goes back to showing the block's style.
+          if (e.target.value === FOOTNOTE) insertFootnote(editor);
+          else applyBlockStyle(editor, e.target.value as BlockStyle);
+        }}
       >
         {BLOCK_STYLES.map((s) => (
           <option
@@ -75,6 +85,11 @@ export function Toolbar({
             {s.label}
           </option>
         ))}
+        <optgroup label="Insert">
+          <option value={FOOTNOTE} disabled={!state.canFootnote}>
+            Footnote (Ctrl+Alt+F)
+          </option>
+        </optgroup>
       </select>
       {notice && <span className="muted doc-notice">{notice}</span>}
       <span className="spacer" />

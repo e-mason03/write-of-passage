@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Ipc, TreeNode } from "../lib/ipc";
 import {
+  defaultFolder,
   filterTree,
+  folderCount,
   findNode,
   fold,
   fuzzyScore,
@@ -135,10 +137,73 @@ describe("tree undo", () => {
     await undoOp(ipc, { kind: "rename", id: "a", from: "Old" });
     await undoOp(ipc, { kind: "move", id: "a", parentId: "p1", index: 2 });
     await undoOp(ipc, { kind: "trash", id: "a" });
+    await undoOp(ipc, { kind: "restore", id: "r" });
     expect(ipc.nodeTrash).toHaveBeenCalledWith("n");
     expect(ipc.nodeTrash).toHaveBeenCalledWith("d");
     expect(ipc.nodeRename).toHaveBeenCalledWith("a", "Old");
     expect(ipc.nodeMove).toHaveBeenCalledWith("a", "p1", 2);
     expect(ipc.trashRestore).toHaveBeenCalledWith("a");
+    expect(ipc.nodeTrash).toHaveBeenCalledWith("r");
+  });
+});
+
+describe("folderCount", () => {
+  const big = { ...doc("big", "Big", 0, 900) };
+  const small = { ...doc("small", "Small", 0, 100) };
+  const mid = { ...doc("mid", "Mid", 0, 400) };
+  const f = folder("f", "F", [big, folder("g", "G", [small, mid])]);
+
+  it("sums, or takes the largest or smallest document", () => {
+    expect(folderCount(f, "sum")).toEqual({
+      words: 1400,
+      documents: 3,
+      chosen: null,
+    });
+    expect(folderCount(f, "largest")).toEqual({
+      words: 900,
+      documents: 3,
+      chosen: "Big",
+    });
+    expect(folderCount(f, "smallest")).toEqual({
+      words: 100,
+      documents: 3,
+      chosen: "Small",
+    });
+  });
+
+  it("uses the chosen document, or the sum when none is chosen", () => {
+    expect(folderCount({ ...f, count_doc: "mid" }, "chosen")).toEqual({
+      words: 400,
+      documents: 3,
+      chosen: "Mid",
+    });
+    expect(folderCount(f, "chosen")).toEqual({
+      words: 1400,
+      documents: 3,
+      chosen: null,
+    });
+    expect(
+      folderCount({ ...f, count_doc: "gone" }, "chosen").chosen,
+    ).toBeNull();
+  });
+
+  it("counts an empty folder as nothing", () => {
+    expect(folderCount(folder("e", "E", []), "largest")).toEqual({
+      words: 0,
+      documents: 0,
+      chosen: null,
+    });
+  });
+});
+
+describe("defaultFolder", () => {
+  it("uses the selected folder, else the selected or open document's folder, else the first project", () => {
+    expect(defaultFolder(tree, "f", null)).toBe("f");
+    expect(defaultFolder(tree, "c", null)).toBe("f");
+    expect(defaultFolder(tree, null, "b")).toBe("p1");
+    expect(defaultFolder(tree, null, null)).toBe("p1");
+    expect(defaultFolder([], null, null)).toBe(
+      "00000000-0000-0000-0000-000000000000",
+    );
   });
 });

@@ -50,6 +50,7 @@ pub fn run() {
             commands::node_duplicate,
             commands::node_trash,
             commands::node_reveal,
+            commands::node_set_count_doc,
             commands::trash_list,
             commands::trash_restore,
             commands::trash_delete,

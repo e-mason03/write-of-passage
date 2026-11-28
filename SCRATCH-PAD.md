@@ -14,6 +14,10 @@ A running log of important project discoveries, improvements, and ideas.
   - A body opening with `---` … `---` read back as front matter.
   - A duplicate footnote definition kept as `Raw` became the first definition on the next read, once the real one moved to the end.
 
+- **Found in the first hands-on test of Phase 2:**
+  - Successful moves and trashes were never put on the tree's undo stack, and the refresh after them was skipped. The action helper used `null` to mean "failed", but Tauri commands that return nothing resolve with `null` too. The helper now wraps its result, and the unit test mocks resolve with `null` like the real commands.
+  - Ctrl+Shift+Enter did nothing while the tree had focus: the tree claimed every Enter for "open", modifiers included. It now claims plain Enter only.
+  - In focus mode the editor didn't reach the bottom of the window. The window was a grid whose first row was sized to its content, and with the status bar and banner gone, the panels landed in that row. It's a flex column now.
 - **Found while building Phase 2:**
   - SQLite enforces the index's `parent_id` foreign key (rusqlite's bundled build turns foreign keys on). Rows are inserted in `rel_path` order, so a trashed document (under `.wop/trash/`) came before its parent, and a trashed item can outlive its parent. `Index::sync` now defers the check to commit, and the scan clears the parent of trashed rows whose parent is gone.
   - Modals rendered inside the Projects panel were painted over by the editor, whose scroll area is positioned and comes later in the page. Dialogs, menus and the quick-open palette now render through a portal on `<body>`, with a z-index.

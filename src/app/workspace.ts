@@ -36,6 +36,10 @@ export interface WorkspaceState {
   /** Counts opens, so opening the open document again still highlights and focuses. */
   openSeq: number;
   selectedId: string | null;
+  /** A project or folder focused in the tree; the status bar shows its count until the editor is used. */
+  statusFolder: string | null;
+  /** The keyboard shortcuts list (Ctrl+/). */
+  shortcutsOpen: boolean;
   focusMode: boolean;
   searchOpen: boolean;
   quickOpen: boolean;
@@ -68,6 +72,8 @@ export function createWorkspace(ipc: Ipc) {
     openFocus: true,
     openSeq: 0,
     selectedId: null,
+    statusFolder: null,
+    shortcutsOpen: false,
     focusMode: false,
     searchOpen: false,
     quickOpen: false,

@@ -188,7 +188,52 @@ fn copy_dir(
     Ok(())
 }
 
+/// The `count_doc` key of a project's or folder's file (Phase 2 status bar counts).
+pub fn count_doc(dir: &Path, kind: Kind) -> Option<String> {
+    let file = if kind == Kind::Project {
+        PROJECT_FILE
+    } else {
+        FOLDER_FILE
+    };
+    let value: serde_json::Value = read_json(&dir.join(file)).ok()?;
+    value.get(COUNT_DOC)?.as_str().map(str::to_string)
+}
+
+const COUNT_DOC: &str = "count_doc";
+
 impl Library {
+    /// Chooses the document whose word count stands for a project or folder, or clears it.
+    pub fn set_count_doc(&self, container_id: &str, doc_id: Option<&str>) -> AppResult<()> {
+        self.mutate(|lib, st| {
+            let row = lib
+                .container(st, container_id)?
+                .ok_or_else(|| not_allowed("Unsorted can't have a chosen document."))?;
+            if let Some(d) = doc_id {
+                let doc = lib.live(st, d)?;
+                if doc.kind != Kind::Document
+                    || !doc.rel_path.starts_with(&format!("{}/", row.rel_path))
+                {
+                    return Err(not_allowed("Choose a document inside this folder."));
+                }
+            }
+            let path = lib.abs(&row).join(if row.kind == Kind::Project {
+                PROJECT_FILE
+            } else {
+                FOLDER_FILE
+            });
+            let mut value: serde_json::Value = read_json(&path)?;
+            match doc_id {
+                Some(d) => value[COUNT_DOC] = d.into(),
+                None => {
+                    if let Some(o) = value.as_object_mut() {
+                        o.remove(COUNT_DOC);
+                    }
+                }
+            }
+            Ok(write_json(&path, &value)?)
+        })
+    }
+
     /// Runs a file change, then rescans and emits events, whether or not it worked.
     fn mutate<T>(&self, f: impl FnOnce(&Library, &mut State) -> AppResult<T>) -> AppResult<T> {
         let mut st = self.lock()?;
@@ -329,18 +374,24 @@ impl Library {
         })
     }
 
-    /// Moves a document or folder to `index` among its new parent's children (spec §4.2).
+    /// Moves a node to `index` among its new parent's children (spec §4.2). An
+    /// empty `new_parent_id` is the top level: a folder moved there becomes a
+    /// project, and a project moved into a folder becomes a folder. Ids stay.
     pub fn node_move(&self, id: &str, new_parent_id: &str, index: usize) -> AppResult<()> {
         self.mutate(|lib, st| {
             if id == UNSORTED_ID {
                 return Err(not_allowed("Unsorted can't be moved."));
             }
             let row = lib.live(st, id)?;
-            if row.kind == Kind::Project {
-                return Err(not_allowed("Projects can't be moved into another item."));
+            if new_parent_id.is_empty() {
+                return match row.kind {
+                    Kind::Folder => lib.folder_to_project(st, &row),
+                    Kind::Project => Err(not_allowed("Projects are already at the top level.")),
+                    Kind::Document => Err(not_allowed("Documents go in a project or Unsorted.")),
+                };
             }
             let target = lib.container(st, new_parent_id)?;
-            if row.kind == Kind::Folder && target.is_none() {
+            if row.kind != Kind::Document && target.is_none() {
                 return Err(not_allowed("Folders can't go in Unsorted."));
             }
             if let Some(t) = &target
@@ -356,15 +407,26 @@ impl Library {
                 .filter(|c| c != id)
                 .collect();
             new_order.insert(index.min(new_order.len()), id.to_string());
-            if old_parent_id != new_parent {
+            if row.kind == Kind::Project || old_parent_id != new_parent {
                 let abs = lib.abs(&row);
                 let dir = lib.dir_of(target.as_ref());
                 let (base, ext) = match row.kind {
                     Kind::Document => (scan::stem(&abs), ".md"),
                     _ => (file_name(&abs), ""),
                 };
-                fs::rename(&abs, dir.join(names::unique_name(&dir, &base, ext)))?;
-                if let Some(old) = lib.container(st, &old_parent_id)? {
+                let dest = dir.join(names::unique_name(&dir, &base, ext));
+                fs::rename(&abs, &dest)?;
+                if row.kind == Kind::Project {
+                    // Only projects have heading styles, so a project's go.
+                    let p: ProjectFile = read_json(&dest.join(PROJECT_FILE))?;
+                    let folder = FolderFile {
+                        id: p.id,
+                        order: p.order,
+                        extra: p.extra,
+                    };
+                    write_json(&dest.join(FOLDER_FILE), &folder)?;
+                    fs::remove_file(dest.join(PROJECT_FILE))?;
+                } else if let Some(old) = lib.container(st, &old_parent_id)? {
                     let rest: Vec<String> = lib
                         .child_ids(st, &old.id)?
                         .into_iter()
@@ -378,6 +440,35 @@ impl Library {
                 None => Ok(()),
             }
         })
+    }
+
+    /// Moves a folder to the top level, where it becomes a project with the same id.
+    fn folder_to_project(&self, st: &State, row: &NodeRow) -> AppResult<()> {
+        let abs = self.abs(row);
+        let name = file_name(&abs);
+        let dest = self.root.join(names::unique_name(&self.root, &name, ""));
+        fs::rename(&abs, &dest)?;
+        let f: FolderFile = read_json(&dest.join(FOLDER_FILE))?;
+        let project = ProjectFile {
+            id: f.id,
+            name: file_name(&dest),
+            order: f.order,
+            header_presets: None,
+            extra: f.extra,
+        };
+        write_json(&dest.join(PROJECT_FILE), &project)?;
+        fs::remove_file(dest.join(FOLDER_FILE))?;
+        if let Some(p) = row.parent_id.as_deref()
+            && let Some(old) = self.container(st, p)?
+        {
+            let rest: Vec<String> = self
+                .child_ids(st, &old.id)?
+                .into_iter()
+                .filter(|c| c != &row.id)
+                .collect();
+            self.write_order(&old, &rest)?;
+        }
+        Ok(())
     }
 
     /// Copies a node with new ids throughout, named "Name (copy)", just after the original.
@@ -989,22 +1080,64 @@ mod tests {
             .lib
             .node_create(Some(&d.id), Kind::Folder, "Inner", &defaults())
             .unwrap();
+        f.lib.doc_create(UNSORTED_ID, "Loose", &defaults()).unwrap();
+        for (id, to) in [
+            (d.id.as_str(), d.id.as_str()),
+            (d.id.as_str(), inner.id.as_str()),
+            (p.id.as_str(), inner.id.as_str()),
+            (d.id.as_str(), UNSORTED_ID),
+            (p.id.as_str(), UNSORTED_ID),
+            (UNSORTED_ID, p.id.as_str()),
+            (p.id.as_str(), a.id.as_str()),
+            (p.id.as_str(), ""),
+            (a.id.as_str(), ""),
+        ] {
+            let err = f.lib.node_move(id, to, 0).unwrap_err();
+            assert_eq!(err.code, ErrorCode::NotAllowed, "{id} → {to:?}");
+        }
+        assert!(f.root.join("Essays/Drafts/Inner").is_dir());
+    }
+
+    #[test]
+    fn a_project_moved_into_a_folder_becomes_a_folder_and_back() {
+        let f = fixture();
+        let (_, [.., d]) = sample(&f);
         let novel = f
             .lib
             .node_create(None, Kind::Project, "Novel", &defaults())
             .unwrap();
-        for (id, to) in [
-            (p.id.as_str(), novel.id.as_str()),
-            (d.id.as_str(), d.id.as_str()),
-            (d.id.as_str(), inner.id.as_str()),
-            (d.id.as_str(), UNSORTED_ID),
-            (UNSORTED_ID, p.id.as_str()),
-            (novel.id.as_str(), a.id.as_str()),
-        ] {
-            let err = f.lib.node_move(id, to, 0).unwrap_err();
-            assert_eq!(err.code, ErrorCode::NotAllowed, "{id} → {to}");
-        }
-        assert!(f.root.join("Essays/Drafts/Inner").is_dir());
+        let ch = f
+            .lib
+            .node_create(Some(&novel.id), Kind::Document, "Ch 1", &defaults())
+            .unwrap();
+        let mut presets = HeaderPresets::default();
+        presets.h1.numbered = true;
+        f.lib.set_project_presets(&novel.id, Some(presets)).unwrap();
+
+        f.lib.node_move(&novel.id, &d.id, 0).unwrap();
+        assert!(!f.root.join("Novel").exists());
+        let folder = folder_file(&f.root, "Essays/Drafts/Novel");
+        assert_eq!(folder.id, novel.id);
+        assert_eq!(folder.order, std::slice::from_ref(&ch.id));
+        assert!(!f.root.join("Essays/Drafts/Novel/.project.json").exists());
+        assert_eq!(
+            folder_file(&f.root, "Essays/Drafts").order,
+            std::slice::from_ref(&novel.id)
+        );
+        let moved = f.lib.node_in_tree(&novel.id).unwrap();
+        assert_eq!(moved.kind, Kind::Folder);
+        assert_eq!(moved.children[0].id, ch.id);
+
+        f.lib.node_move(&novel.id, "", 0).unwrap();
+        let back = project_file(&f.root, "Novel");
+        assert_eq!(back.id, novel.id);
+        assert_eq!(back.order, [ch.id]);
+        assert_eq!(
+            back.header_presets, None,
+            "heading styles don't survive being a folder"
+        );
+        assert!(folder_file(&f.root, "Essays/Drafts").order.is_empty());
+        assert_eq!(f.lib.node_in_tree(&novel.id).unwrap().kind, Kind::Project);
     }
 
     #[test]
@@ -1213,6 +1346,43 @@ mod tests {
         );
         presets.h2.weight = 1;
         assert!(f.lib.set_project_presets(&p.id, Some(presets)).is_err());
+    }
+
+    #[test]
+    fn a_folder_can_choose_the_document_that_counts_for_it() {
+        let f = fixture();
+        let (p, [a, .., d]) = sample(&f);
+        let inside = f
+            .lib
+            .node_create(Some(&d.id), Kind::Document, "Final", &defaults())
+            .unwrap();
+        f.lib.set_count_doc(&p.id, Some(&inside.id)).unwrap();
+        f.lib.set_count_doc(&d.id, Some(&inside.id)).unwrap();
+        assert_eq!(
+            f.lib.node_in_tree(&p.id).unwrap().count_doc,
+            Some(inside.id.clone())
+        );
+        assert_eq!(
+            f.lib.node_in_tree(&d.id).unwrap().count_doc,
+            Some(inside.id.clone())
+        );
+        assert_eq!(
+            project_file(&f.root, "Essays").extra["count_doc"],
+            serde_json::json!(inside.id)
+        );
+        // Kept when the folder becomes a project.
+        f.lib.node_move(&d.id, "", 0).unwrap();
+        assert_eq!(
+            f.lib.node_in_tree(&d.id).unwrap().count_doc,
+            Some(inside.id.clone())
+        );
+        assert_eq!(
+            f.lib.set_count_doc(&d.id, Some(&a.id)).unwrap_err().code,
+            ErrorCode::NotAllowed,
+            "a document from elsewhere"
+        );
+        f.lib.set_count_doc(&d.id, None).unwrap();
+        assert_eq!(f.lib.node_in_tree(&d.id).unwrap().count_doc, None);
     }
 
     #[test]

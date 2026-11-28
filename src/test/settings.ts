@@ -26,5 +26,5 @@ export const testSettings: Settings = {
     right_collapsed: false,
   },
   tree_state: {},
-  view: { show_word_counts: false },
+  view: { show_word_counts: false, folder_count: "sum" },
 };

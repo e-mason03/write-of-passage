@@ -69,7 +69,12 @@ async function waitForPort(port: number, timeoutMs = 10_000) {
 export const config: WebdriverIO.Config = {
   runner: "local",
   // In order: the smoke test creates the library the others use.
-  specs: ["./smoke.e2e.ts", "./editor.e2e.ts", "./performance.e2e.ts"],
+  specs: [
+    "./smoke.e2e.ts",
+    "./editor.e2e.ts",
+    "./tree-and-focus.e2e.ts",
+    "./performance.e2e.ts",
+  ],
   maxInstances: 1,
   hostname: "127.0.0.1",
   port: 4444,
