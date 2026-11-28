@@ -33,5 +33,5 @@ Mark each step ✅, ❌ (with a note) or — (not run).
 
 ## Known issues from automated runs
 
-- The `.deb` installs its desktop file as `Write of Passage.desktop`, and the bundles are named `Write of Passage_<version>_amd64.deb` and so on. Phase 7 wants `write-of-passage.desktop` and the README's lowercase file names.
+- The `.deb` installs its desktop file as `Write of Passage.desktop`, and the bundles are named `Write of Passage_<version>_amd64.deb` and so on. Phase 7 wants `io.github.e-mason03.WriteOfPassage.desktop` and the README's lowercase file names.
 - WebKitWebDriver screenshots return a stale frame under Xvfb, so the e2e suite checks the DOM, not pictures.
