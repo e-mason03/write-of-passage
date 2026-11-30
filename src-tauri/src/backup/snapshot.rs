@@ -77,6 +77,19 @@ pub fn list(base: &Path) -> Vec<(PathBuf, Name)> {
     out
 }
 
+/// The first second from `at` with no snapshot of this kind in `base` (a
+/// failed one included), so two runs in one second don't collide.
+pub fn free_time(base: &Path, at: DateTime<Utc>, kind: Kind, ext: &str) -> DateTime<Utc> {
+    let mut t = at;
+    while [String::new(), FAILED.to_string()]
+        .iter()
+        .any(|f| base.join(format!("{}{f}{ext}", name(t, kind))).exists())
+    {
+        t += chrono::Duration::seconds(1);
+    }
+    t
+}
+
 /// Deletes `.partial` snapshots a crash left behind. Returns how many.
 pub fn clean_partials(base: &Path) -> usize {
     let Ok(entries) = fs::read_dir(base) else {
@@ -186,14 +199,9 @@ pub fn write(plan: &Plan, base: &Path) -> io::Result<(PathBuf, Manifest)> {
 
 fn write_files(plan: &Plan, base: &Path, library: &[LibFile]) -> io::Result<(PathBuf, Manifest)> {
     fs::create_dir_all(base)?;
-    let final_name = name(plan.now, plan.kind);
+    let now = free_time(base, plan.now, plan.kind, "");
+    let final_name = name(now, plan.kind);
     let final_dir = base.join(&final_name);
-    if final_dir.exists() {
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "a snapshot with this name exists",
-        ));
-    }
     let partial = base.join(format!("{final_name}{PARTIAL}"));
     if partial.exists() {
         fs::remove_dir_all(&partial)?;
@@ -267,7 +275,7 @@ fn write_files(plan: &Plan, base: &Path, library: &[LibFile]) -> io::Result<(Pat
         app_version: env!("CARGO_PKG_VERSION").into(),
         library_id: plan.library_id.into(),
         kind: plan.kind,
-        created: plan.now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        created: now.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         schema_version: crate::storage::index::SCHEMA_VERSION,
         files: entries,
         documents,

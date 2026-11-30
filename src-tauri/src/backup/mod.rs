@@ -7,4 +7,5 @@ pub mod rotation;
 pub mod run;
 pub mod snapshot;
 pub mod state;
+pub mod systemd;
 pub mod verify;

@@ -1,9 +1,11 @@
 pub mod backup;
 pub mod commands;
 pub mod error;
+pub mod headless;
 pub mod library;
 pub mod logging;
 pub mod nav_guard;
+pub mod secrets;
 pub mod settings;
 pub mod storage;
 pub mod unsaved;

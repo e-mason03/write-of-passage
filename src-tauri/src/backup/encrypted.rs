@@ -48,6 +48,7 @@ pub fn write(
 ) -> io::Result<PathBuf> {
     let recipient: age::x25519::Recipient = recipient.parse().map_err(other)?;
     fs::create_dir_all(base)?;
+    let now = snapshot::free_time(base, now, kind, ENCRYPTED_EXT);
     let final_name = format!("{}{ENCRYPTED_EXT}", snapshot::name(now, kind));
     let final_path = base.join(&final_name);
     let partial = base.join(format!("{final_name}{PARTIAL}"));
