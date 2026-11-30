@@ -229,6 +229,43 @@ impl Default for LayoutSettings {
     }
 }
 
+/// Scheduled library backups (Phase 3 spec §3.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BackupSettings {
+    pub enabled: bool,
+    /// Must be outside the library; `None` until the user picks one.
+    pub location: Option<PathBuf>,
+    pub hourly: bool,
+    /// Local time, `HH:MM`.
+    pub daily_at: String,
+    pub encrypt: bool,
+    /// The age public key (`age1…`) once encryption is on (spec §8).
+    pub recipient: Option<String>,
+    pub systemd_timer: bool,
+}
+
+impl Default for BackupSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            location: None,
+            hourly: true,
+            daily_at: "03:00".into(),
+            encrypt: false,
+            recipient: None,
+            systemd_timer: false,
+        }
+    }
+}
+
+impl BackupSettings {
+    /// `daily_at` as hours and minutes.
+    pub fn daily_time(&self) -> Option<chrono::NaiveTime> {
+        chrono::NaiveTime::parse_from_str(&self.daily_at, "%H:%M").ok()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -242,6 +279,7 @@ pub struct Settings {
     /// By library id.
     pub tree_state: std::collections::BTreeMap<String, TreeState>,
     pub view: ViewSettings,
+    pub backup: BackupSettings,
     /// Top-level keys this version doesn't know, kept so newer versions don't lose them.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -259,6 +297,7 @@ impl Default for Settings {
             layout: LayoutSettings::default(),
             tree_state: Default::default(),
             view: ViewSettings::default(),
+            backup: BackupSettings::default(),
             extra: Map::new(),
         }
     }
@@ -370,6 +409,19 @@ impl SettingsStore {
     }
 }
 
+/// Reads settings without writing anything, for headless backups (spec §6).
+/// A missing or broken file gives the defaults.
+pub fn read_only(path: &Path) -> Settings {
+    std::fs::read(path)
+        .ok()
+        .and_then(|b| parse(&b).ok())
+        .map(|(mut s, _)| {
+            reset_invalid(&mut s);
+            s
+        })
+        .unwrap_or_default()
+}
+
 fn invalid(message: impl Into<String>) -> AppError {
     AppError::new(ErrorCode::SettingsInvalid, message)
 }
@@ -428,6 +480,14 @@ fn invalid_keys(s: &Settings) -> Vec<String> {
             "layout.right_width",
             PANEL_WIDTHS.contains(&s.layout.right_width),
         ),
+        ("backup.daily_at", s.backup.daily_time().is_some()),
+        (
+            "backup.recipient",
+            s.backup
+                .recipient
+                .as_deref()
+                .is_none_or(|r| r.starts_with("age1")),
+        ),
     ];
     checks
         .iter()
@@ -452,6 +512,8 @@ fn reset_invalid(s: &mut Settings) -> Vec<String> {
             "editor.header_presets" => s.editor.header_presets = editor.header_presets,
             "layout.left_width" => s.layout.left_width = layout.left_width,
             "layout.right_width" => s.layout.right_width = layout.right_width,
+            "backup.daily_at" => s.backup.daily_at = BackupSettings::default().daily_at,
+            "backup.recipient" => s.backup.recipient = None,
             _ => unreachable!("every checked key has a reset"),
         }
     }
@@ -736,5 +798,50 @@ mod tests {
         write(&path, r#"{ "schema_version": 0 }"#);
         SettingsStore::load_or_init(path.clone()).unwrap();
         assert_eq!(on_disk(&path)["schema_version"], json!(SCHEMA_VERSION));
+    }
+
+    #[test]
+    fn backup_settings_default_and_validate() {
+        let (_dir, path) = setup();
+        let (mut store, _) = SettingsStore::load_or_init(path.clone()).unwrap();
+        let b = &store.get().backup;
+        assert!(b.enabled && b.hourly && !b.encrypt && b.location.is_none());
+        assert_eq!(b.daily_at, "03:00");
+        for patch in [
+            json!({ "backup": { "daily_at": "25:00" } }),
+            json!({ "backup": { "daily_at": "3pm" } }),
+            json!({ "backup": { "recipient": "not-a-key" } }),
+        ] {
+            assert_eq!(
+                store.update(patch.clone()).unwrap_err().code,
+                ErrorCode::SettingsInvalid,
+                "{patch}"
+            );
+        }
+        let s = store
+            .update(json!({ "backup": { "location": "/media/b", "daily_at": "22:30" } }))
+            .unwrap();
+        assert_eq!(s.backup.location, Some(PathBuf::from("/media/b")));
+        let s = store
+            .update(json!({ "backup": { "location": null } }))
+            .unwrap();
+        assert_eq!(s.backup.location, None);
+    }
+
+    #[test]
+    fn read_only_never_writes() {
+        let (_dir, path) = setup();
+        write(
+            &path,
+            r#"{ "backup": { "location": "/x", "daily_at": "bad" } }"#,
+        );
+        let before = fs::read(&path).unwrap();
+        let s = read_only(&path);
+        assert_eq!(s.backup.location, Some(PathBuf::from("/x")));
+        assert_eq!(s.backup.daily_at, "03:00");
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let missing = read_only(&path.with_file_name("missing.json"));
+        assert_eq!(missing.backup, BackupSettings::default());
+        assert!(!path.with_file_name("missing.json").exists());
     }
 }

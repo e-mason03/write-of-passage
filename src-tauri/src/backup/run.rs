@@ -1,0 +1,736 @@
+//! One backup run, shared by the in-app scheduler and headless mode
+//! (Phase 3 spec §3.3, §3.4, §4, §6).
+
+use super::files;
+use super::manifest::{Kind, Manifest};
+use super::rotation::{self, Snap};
+use super::snapshot::{self, FAILED, Plan};
+use super::state::{Check, LocalStatus, LocationState, Problem};
+use super::{encrypted, verify};
+use crate::settings::BackupSettings;
+use chrono::{DateTime, Duration, TimeZone, Utc};
+use serde::Serialize;
+use std::fs::{self, File};
+use std::io;
+use std::path::{Path, PathBuf};
+
+/// Fallback snapshots start after the location has been gone this long (spec §3.4).
+pub const FALLBACK_AFTER: Duration = Duration::hours(24);
+const FALLBACK_KEEP: usize = 3;
+const FALLBACK_PRUNE_AFTER: Duration = Duration::days(7);
+const TEST_RESTORE_EVERY: Duration = Duration::days(7);
+const FAILED_KEEP: Duration = Duration::days(30);
+pub const LOCK_FILE: &str = ".lock";
+pub const LIBRARY_LOCK: &str = "backup.lock";
+
+/// Where a run reads and writes.
+#[derive(Debug, Clone)]
+pub struct Env<'a, Z: TimeZone = chrono::Local> {
+    pub root: &'a Path,
+    pub library_id: &'a str,
+    pub settings: &'a BackupSettings,
+    pub status_dir: &'a Path,
+    pub fallback_dir: Option<&'a Path>,
+    pub now: DateTime<Utc>,
+    /// Local time, for `daily_at` and the day, week and month buckets.
+    pub tz: Z,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "outcome", rename_all = "kebab-case")]
+pub enum Outcome {
+    Disabled,
+    NotConfigured,
+    NothingToDo,
+    /// Another backup holds the lock.
+    Busy,
+    Unavailable {
+        fallback: Option<String>,
+    },
+    Done {
+        kind: Kind,
+        snapshot: String,
+        retried: bool,
+    },
+    Failed {
+        message: String,
+    },
+}
+
+impl Outcome {
+    /// Exit code for headless mode: 0 unless something went wrong.
+    pub fn exit_code(&self) -> i32 {
+        match self {
+            Outcome::Done { .. } | Outcome::NothingToDo | Outcome::Disabled => 0,
+            Outcome::Busy => 0,
+            Outcome::NotConfigured => 2,
+            Outcome::Unavailable { .. } => 3,
+            Outcome::Failed { .. } => 1,
+        }
+    }
+}
+
+pub fn ts(t: DateTime<Utc>) -> String {
+    t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
+pub fn parse_ts(s: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(s)
+        .ok()
+        .map(|t| t.with_timezone(&Utc))
+}
+
+/// Which backup is due (spec §3.3): a daily one at or after `daily_at` if none
+/// ran today, else an hourly one if an hour passed and the library changed.
+pub fn decide<Tz: TimeZone>(
+    state: &LocationState,
+    s: &BackupSettings,
+    fingerprint: &str,
+    now: DateTime<Utc>,
+    tz: &Tz,
+) -> Option<Kind> {
+    let local = now.with_timezone(tz);
+    let ran_today = state
+        .last_daily
+        .as_deref()
+        .and_then(parse_ts)
+        .is_some_and(|t| t.with_timezone(tz).date_naive() == local.date_naive());
+    if s.daily_time().is_some_and(|at| local.time() >= at) && !ran_today {
+        return Some(Kind::Daily);
+    }
+    let hour_passed = state
+        .last_success
+        .as_deref()
+        .and_then(parse_ts)
+        .is_none_or(|t| now - t >= Duration::minutes(60));
+    (s.hourly && hour_passed && state.fingerprint.as_deref() != Some(fingerprint))
+        .then_some(Kind::Hourly)
+}
+
+/// Holds both backup locks (spec §3.3) until dropped.
+pub struct Locks {
+    _files: Vec<File>,
+}
+
+pub fn lock(root: &Path, base: &Path) -> io::Result<Option<Locks>> {
+    let mut files = Vec::new();
+    for p in [
+        root.join(crate::library::MARKER_DIR).join(LIBRARY_LOCK),
+        base.join(LOCK_FILE),
+    ] {
+        let f = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&p)?;
+        match f.try_lock() {
+            Ok(()) => files.push(f),
+            Err(fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(fs::TryLockError::Error(e)) => return Err(e),
+        }
+    }
+    Ok(Some(Locks { _files: files }))
+}
+
+fn writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".wop-probe-{}", uuid::Uuid::new_v4().simple()));
+    let ok = fs::write(&probe, b"").is_ok();
+    let _ = fs::remove_file(&probe);
+    ok
+}
+
+/// Runs a backup if one is due, or the `force`d kind.
+pub fn run<Z: TimeZone>(env: &Env<Z>, force: Option<Kind>) -> Outcome {
+    if !env.settings.enabled && force.is_none() {
+        return Outcome::Disabled;
+    }
+    let Some(location) = env.settings.location.as_deref() else {
+        return Outcome::NotConfigured;
+    };
+    let mut status = LocalStatus::read(env.status_dir, env.library_id);
+    status.since.get_or_insert_with(|| ts(env.now));
+    status.last_attempt = Some(ts(env.now));
+    let base = snapshot::base_dir(location, env.library_id);
+    let outcome = match run_at(env, &base, &mut status, force) {
+        Ok(o) => o,
+        Err(e) => {
+            tracing::error!(error = %e, "backup failed");
+            status.run_error = Some(Problem {
+                at: ts(env.now),
+                message: "The backup couldn't be written.".into(),
+                details: vec![e.to_string()],
+            });
+            Outcome::Failed {
+                message: e.to_string(),
+            }
+        }
+    };
+    if let Err(e) = status.write(env.status_dir, env.library_id) {
+        tracing::warn!(error = %e, "couldn't record the backup status");
+    }
+    outcome
+}
+
+/// Is the configured location usable? After a first success, a missing
+/// backup folder means the wrong drive (or an empty mount point), not a fresh
+/// start, so nothing is written there.
+fn available(location: &Path, base: &Path, status: &LocalStatus) -> bool {
+    location.is_dir() && (base.is_dir() || status.last_success.is_none()) && writable(location)
+}
+
+fn run_at<Z: TimeZone>(
+    env: &Env<Z>,
+    base: &Path,
+    status: &mut LocalStatus,
+    force: Option<Kind>,
+) -> io::Result<Outcome> {
+    let location = base.parent().unwrap_or(base);
+    if !available(location, base, status) {
+        let since = status
+            .unavailable_since
+            .get_or_insert_with(|| ts(env.now))
+            .clone();
+        let gone = parse_ts(&since).is_some_and(|t| env.now - t > FALLBACK_AFTER);
+        let fallback = if gone { fallback(env, status)? } else { None };
+        tracing::info!("backup location unavailable; skipped");
+        return Ok(Outcome::Unavailable { fallback });
+    }
+    fs::create_dir_all(base)?;
+    status.unavailable_since = None;
+    let Some(_locks) = lock(env.root, base)? else {
+        return Ok(Outcome::Busy);
+    };
+    let cleaned = snapshot::clean_partials(base);
+    if cleaned > 0 {
+        tracing::info!(count = cleaned, "removed unfinished snapshots");
+    }
+    let library = files::walk(env.root)?;
+    let fp = files::fingerprint(&library);
+    let mut state = LocationState::read(base);
+    let Some(kind) = force.or_else(|| decide(&state, env.settings, &fp, env.now, &env.tz)) else {
+        test_restore_if_due(env, base, &mut state, status)?;
+        prune_fallback(env);
+        return Ok(Outcome::NothingToDo);
+    };
+    let recipient = env
+        .settings
+        .recipient
+        .as_deref()
+        .filter(|_| env.settings.encrypt);
+    let hardlinks = recipient.is_none() && snapshot::hardlinks_supported(base);
+    status.hardlinks = Some(hardlinks);
+
+    let mut retried = false;
+    let mut result = attempt(env, base, kind, recipient, hardlinks);
+    if let Err(problems) = &result {
+        tracing::warn!(?problems, "backup failed verification; retrying once");
+        retried = true;
+        result = attempt(env, base, kind, recipient, hardlinks);
+    }
+    let outcome = match result {
+        Ok((path, encrypted)) => {
+            let snap = file_name(&path);
+            state.last_success = Some(ts(env.now));
+            match kind {
+                Kind::Daily => state.last_daily = Some(ts(env.now)),
+                Kind::Hourly => state.last_hourly = Some(ts(env.now)),
+                _ => {}
+            }
+            state.fingerprint = Some(fp);
+            state.last_verify = Some(Check {
+                at: ts(env.now),
+                snapshot: snap.clone(),
+                ok: true,
+                problems: Vec::new(),
+            });
+            status.last_success = Some(ts(env.now));
+            status.last_kind = Some(kind.as_str().into());
+            status.run_error = None;
+            status.verify_error = None;
+            if encrypted {
+                status.unchecked_encrypted.push(snap.clone());
+            }
+            Outcome::Done {
+                kind,
+                snapshot: snap,
+                retried,
+            }
+        }
+        Err(problems) => {
+            state.last_verify = Some(Check {
+                at: ts(env.now),
+                snapshot: snapshot::name(env.now, kind),
+                ok: false,
+                problems: problems.clone(),
+            });
+            status.verify_error = Some(Problem {
+                at: ts(env.now),
+                message: "A backup failed its check twice.".into(),
+                details: problems.clone(),
+            });
+            Outcome::Failed {
+                message: problems.join("; "),
+            }
+        }
+    };
+    state.write(base)?;
+    rotate(
+        base,
+        env.now,
+        &env.tz,
+        if recipient.is_some() {
+            rotation::ENCRYPTED
+        } else {
+            rotation::DEFAULT
+        },
+    )?;
+    test_restore_if_due(env, base, &mut state, status)?;
+    state.write(base)?;
+    prune_fallback(env);
+    Ok(outcome)
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// The newest good, unencrypted snapshot, to hard-link unchanged files from.
+fn link_source(base: &Path) -> Option<(PathBuf, Manifest)> {
+    snapshot::list(base)
+        .into_iter()
+        .rev()
+        .filter(|(_, n)| !n.failed && !n.encrypted)
+        .find_map(|(p, _)| Manifest::read(&p).ok().map(|m| (p, m)))
+}
+
+/// Writes and checks one snapshot. A snapshot that fails its check is renamed
+/// `…_FAILED` and kept for diagnosis.
+fn attempt<Z: TimeZone>(
+    env: &Env<Z>,
+    base: &Path,
+    kind: Kind,
+    recipient: Option<&str>,
+    hardlinks: bool,
+) -> Result<(PathBuf, bool), Vec<String>> {
+    if let Some(r) = recipient {
+        let path = encrypted::write(env.root, base, env.library_id, kind, env.now, r)
+            .map_err(|e| vec![e.to_string()])?;
+        let problems = encrypted::verify_checksum(&path);
+        if problems.is_empty() {
+            return Ok((path, true));
+        }
+        mark_failed(&path);
+        return Err(problems);
+    }
+    let link = (kind == Kind::Hourly && hardlinks)
+        .then(|| link_source(base))
+        .flatten();
+    let plan = Plan {
+        root: env.root,
+        library_id: env.library_id,
+        kind,
+        now: env.now,
+        link_from: link.as_ref().map(|(p, m)| (p.as_path(), m)),
+    };
+    let (dir, _) = snapshot::write(&plan, base).map_err(|e| vec![e.to_string()])?;
+    let problems = verify::verify(&dir);
+    if problems.is_empty() {
+        Ok((dir, false))
+    } else {
+        mark_failed(&dir);
+        Err(problems)
+    }
+}
+
+fn mark_failed(path: &Path) {
+    let name = file_name(path);
+    let failed = match name.strip_suffix(snapshot::ENCRYPTED_EXT) {
+        Some(stem) => format!("{stem}{FAILED}{}", snapshot::ENCRYPTED_EXT),
+        None => format!("{name}{FAILED}"),
+    };
+    if let Err(e) = fs::rename(path, path.with_file_name(failed)) {
+        tracing::warn!(error = %e, "couldn't mark a failed snapshot");
+    }
+}
+
+/// GFS rotation (spec §3.5). Failed snapshots don't count, and go after 30 days.
+pub fn rotate<Z: TimeZone>(
+    base: &Path,
+    now: DateTime<Utc>,
+    tz: &Z,
+    tiers: rotation::Tiers,
+) -> io::Result<usize> {
+    let all = snapshot::list(base);
+    let (good, failed): (Vec<_>, Vec<_>) = all.into_iter().partition(|(_, n)| !n.failed);
+    let snaps: Vec<Snap> = good
+        .iter()
+        .map(|(_, n)| Snap {
+            at: n.at,
+            kind: n.kind,
+        })
+        .collect();
+    let keep = rotation::keep(&snaps, now, tz, tiers);
+    let mut removed = 0;
+    for ((path, _), k) in good.iter().zip(keep) {
+        if !k {
+            snapshot::remove(path)?;
+            removed += 1;
+        }
+    }
+    for (path, n) in failed {
+        if now - n.at > FAILED_KEEP {
+            snapshot::remove(&path)?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
+fn test_restore_if_due<Z: TimeZone>(
+    env: &Env<Z>,
+    base: &Path,
+    state: &mut LocationState,
+    status: &mut LocalStatus,
+) -> io::Result<()> {
+    let due = state
+        .last_test_restore
+        .as_ref()
+        .and_then(|c| parse_ts(&c.at))
+        .is_none_or(|t| env.now - t >= TEST_RESTORE_EVERY);
+    if !due {
+        return Ok(());
+    }
+    let Some((dir, _)) = snapshot::list(base)
+        .into_iter()
+        .rev()
+        .find(|(_, n)| n.kind == Kind::Daily && !n.failed && !n.encrypted)
+    else {
+        return Ok(());
+    };
+    let problems = verify::test_restore(&dir, base);
+    let check = Check {
+        at: ts(env.now),
+        snapshot: file_name(&dir),
+        ok: problems.is_empty(),
+        problems: problems.clone(),
+    };
+    status.test_restore_error = (!check.ok).then(|| Problem {
+        at: ts(env.now),
+        message: "The weekly test restore found a problem.".into(),
+        details: problems,
+    });
+    state.last_test_restore = Some(check);
+    state.write(base)
+}
+
+/// Daily snapshots on this computer while the location is gone (spec §3.4).
+/// They protect against mistakes, not disk failure.
+fn fallback<Z: TimeZone>(env: &Env<Z>, status: &mut LocalStatus) -> io::Result<Option<String>> {
+    let Some(dir) = env.fallback_dir else {
+        return Ok(None);
+    };
+    let base = snapshot::base_dir(dir, env.library_id);
+    fs::create_dir_all(&base)?;
+    let Some(_locks) = lock(env.root, &base)? else {
+        return Ok(None);
+    };
+    snapshot::clean_partials(&base);
+    let today = env.now.with_timezone(&env.tz).date_naive();
+    let existing = snapshot::list(&base);
+    if existing
+        .iter()
+        .any(|(_, n)| !n.failed && n.at.with_timezone(&env.tz).date_naive() == today)
+    {
+        return Ok(status.fallback_last.clone());
+    }
+    let plan = Plan {
+        root: env.root,
+        library_id: env.library_id,
+        kind: Kind::Daily,
+        now: env.now,
+        link_from: None,
+    };
+    let (path, _) = snapshot::write(&plan, &base)?;
+    let problems = verify::verify(&path);
+    if !problems.is_empty() {
+        mark_failed(&path);
+        status.verify_error = Some(Problem {
+            at: ts(env.now),
+            message: "A fallback backup failed its check.".into(),
+            details: problems,
+        });
+        return Ok(None);
+    }
+    let good: Vec<_> = snapshot::list(&base)
+        .into_iter()
+        .filter(|(_, n)| !n.failed)
+        .collect();
+    for (p, _) in good.iter().take(good.len().saturating_sub(FALLBACK_KEEP)) {
+        snapshot::remove(p)?;
+    }
+    let name = file_name(&path);
+    status.fallback_last = Some(ts(env.now));
+    Ok(Some(name))
+}
+
+/// Once the location is back, fallback snapshots older than 7 days go.
+fn prune_fallback<Z: TimeZone>(env: &Env<Z>) {
+    let Some(dir) = env.fallback_dir else { return };
+    let base = snapshot::base_dir(dir, env.library_id);
+    for (p, n) in snapshot::list(&base) {
+        if env.now - n.at > FALLBACK_PRUNE_AFTER
+            && let Err(e) = snapshot::remove(&p)
+        {
+            tracing::warn!(error = %e, "couldn't prune a fallback snapshot");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono_tz::Europe::London;
+
+    fn t(s: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
+    }
+
+    fn settings(location: Option<&Path>) -> BackupSettings {
+        BackupSettings {
+            location: location.map(Path::to_path_buf),
+            daily_at: "03:00".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn decide_prefers_a_due_daily_then_a_changed_hourly() {
+        let s = settings(None);
+        let mut st = LocationState::default();
+        // 02:00 London: no daily yet, never backed up, so hourly.
+        assert_eq!(
+            decide(&st, &s, "fp", t("2026-11-28T02:00:00Z"), &London),
+            Some(Kind::Hourly)
+        );
+        assert_eq!(
+            decide(&st, &s, "fp", t("2026-11-28T03:00:00Z"), &London),
+            Some(Kind::Daily)
+        );
+        st.last_daily = Some("2026-11-28T03:00:00Z".into());
+        st.last_success = Some("2026-11-28T03:00:00Z".into());
+        st.fingerprint = Some("fp".into());
+        // Same fingerprint: nothing, even hours later.
+        assert_eq!(
+            decide(&st, &s, "fp", t("2026-11-28T09:00:00Z"), &London),
+            None
+        );
+        // Changed, but less than an hour since the last success.
+        assert_eq!(
+            decide(&st, &s, "fp2", t("2026-11-28T03:30:00Z"), &London),
+            None
+        );
+        assert_eq!(
+            decide(&st, &s, "fp2", t("2026-11-28T04:00:00Z"), &London),
+            Some(Kind::Hourly)
+        );
+        // Next day after 03:00, a daily even with no change.
+        assert_eq!(
+            decide(&st, &s, "fp", t("2026-11-29T03:01:00Z"), &London),
+            Some(Kind::Daily)
+        );
+        let off = BackupSettings { hourly: false, ..s };
+        assert_eq!(
+            decide(&st, &off, "fp2", t("2026-11-28T09:00:00Z"), &London),
+            None
+        );
+    }
+
+    struct Fixture {
+        lib: tempfile::TempDir,
+        dest: tempfile::TempDir,
+        status: tempfile::TempDir,
+        fallback: tempfile::TempDir,
+    }
+
+    fn fixture() -> Fixture {
+        Fixture {
+            lib: snapshot::tests::library(),
+            dest: tempfile::tempdir().unwrap(),
+            status: tempfile::tempdir().unwrap(),
+            fallback: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    fn env<'a>(
+        f: &'a Fixture,
+        s: &'a BackupSettings,
+        now: DateTime<Utc>,
+    ) -> Env<'a, chrono_tz::Tz> {
+        Env {
+            root: f.lib.path(),
+            library_id: "L",
+            settings: s,
+            status_dir: f.status.path(),
+            fallback_dir: Some(f.fallback.path()),
+            now,
+            tz: London,
+        }
+    }
+
+    #[test]
+    fn a_run_writes_verifies_records_and_then_has_nothing_to_do() {
+        let f = fixture();
+        let s = settings(Some(f.dest.path()));
+        let now = t("2026-11-28T01:00:00Z");
+        let o = run(&env(&f, &s, now), None);
+        assert!(
+            matches!(
+                o,
+                Outcome::Done {
+                    kind: Kind::Hourly,
+                    retried: false,
+                    ..
+                }
+            ),
+            "{o:?}"
+        );
+        let base = snapshot::base_dir(f.dest.path(), "L");
+        let st = LocationState::read(&base);
+        assert_eq!(st.last_success.as_deref(), Some("2026-11-28T01:00:00Z"));
+        assert!(st.last_verify.unwrap().ok);
+        let status = LocalStatus::read(f.status.path(), "L");
+        assert_eq!(status.last_success.as_deref(), Some("2026-11-28T01:00:00Z"));
+        // An hour later, the app open and idle: the index changes but nothing else.
+        let db = crate::storage::index::path(f.lib.path());
+        fs::write(db.with_extension("sqlite-wal"), b"noise").unwrap();
+        let o = run(&env(&f, &s, now + Duration::hours(1)), None);
+        assert_eq!(o, Outcome::NothingToDo);
+    }
+
+    #[test]
+    fn deleting_a_file_triggers_the_next_hourly_backup() {
+        let f = fixture();
+        let s = settings(Some(f.dest.path()));
+        let now = t("2026-11-28T01:00:00Z");
+        run(&env(&f, &s, now), None);
+        fs::remove_file(f.lib.path().join("loose.md")).unwrap();
+        let o = run(&env(&f, &s, now + Duration::hours(1)), None);
+        assert!(
+            matches!(
+                o,
+                Outcome::Done {
+                    kind: Kind::Hourly,
+                    ..
+                }
+            ),
+            "{o:?}"
+        );
+    }
+
+    #[test]
+    fn a_second_run_while_the_lock_is_held_is_busy() {
+        let f = fixture();
+        let s = settings(Some(f.dest.path()));
+        let base = snapshot::base_dir(f.dest.path(), "L");
+        fs::create_dir_all(&base).unwrap();
+        let _held = lock(f.lib.path(), &base).unwrap().unwrap();
+        assert_eq!(
+            run(&env(&f, &s, t("2026-11-28T01:00:00Z")), None),
+            Outcome::Busy
+        );
+    }
+
+    #[test]
+    fn an_unplugged_drive_skips_then_falls_back_after_24_hours() {
+        let f = fixture();
+        let gone = f.dest.path().join("unplugged");
+        let s = settings(Some(&gone));
+        let start = t("2026-11-28T01:00:00Z");
+        let o = run(&env(&f, &s, start), None);
+        assert_eq!(o, Outcome::Unavailable { fallback: None });
+        let o = run(&env(&f, &s, start + Duration::hours(25)), None);
+        let Outcome::Unavailable {
+            fallback: Some(name),
+        } = o
+        else {
+            panic!("{o:?}");
+        };
+        let fb = snapshot::base_dir(f.fallback.path(), "L");
+        assert!(fb.join(&name).join("manifest.json").is_file());
+        // One a day, at most three kept.
+        for day in 2..7 {
+            run(
+                &env(&f, &s, start + Duration::days(day) + Duration::hours(2)),
+                None,
+            );
+        }
+        assert_eq!(snapshot::list(&fb).len(), FALLBACK_KEEP);
+        let status = LocalStatus::read(f.status.path(), "L");
+        assert_eq!(
+            status.unavailable_since.as_deref(),
+            Some("2026-11-28T01:00:00Z")
+        );
+    }
+
+    #[test]
+    fn after_a_first_success_a_missing_backup_folder_counts_as_unplugged() {
+        let f = fixture();
+        let s = settings(Some(f.dest.path()));
+        run(&env(&f, &s, t("2026-11-28T01:00:00Z")), None);
+        fs::remove_dir_all(snapshot::base_dir(f.dest.path(), "L")).unwrap();
+        let o = run(&env(&f, &s, t("2026-11-28T09:00:00Z")), None);
+        assert!(matches!(o, Outcome::Unavailable { .. }), "{o:?}");
+        assert!(!snapshot::base_dir(f.dest.path(), "L").exists());
+    }
+
+    #[test]
+    fn the_weekly_test_restore_runs_and_records_its_result() {
+        let f = fixture();
+        let s = settings(Some(f.dest.path()));
+        let o = run(&env(&f, &s, t("2026-11-28T10:00:00Z")), Some(Kind::Daily));
+        assert!(matches!(o, Outcome::Done { .. }));
+        let st = LocationState::read(&snapshot::base_dir(f.dest.path(), "L"));
+        let check = st.last_test_restore.unwrap();
+        assert!(check.ok, "{check:?}");
+        assert!(check.snapshot.ends_with("_daily"));
+    }
+
+    #[test]
+    fn injected_corruption_is_reported_by_the_test_restore() {
+        let f = fixture();
+        let s = settings(Some(f.dest.path()));
+        let now = t("2026-11-28T10:00:00Z");
+        let Outcome::Done { snapshot: name, .. } = run(&env(&f, &s, now), Some(Kind::Daily)) else {
+            panic!()
+        };
+        let base = snapshot::base_dir(f.dest.path(), "L");
+        let doc = base.join(&name).join("library/loose.md");
+        let mut b = fs::read(&doc).unwrap();
+        b[0] ^= 1;
+        fs::write(&doc, b).unwrap();
+        // 02:00 eight days later: no backup is due, but the test restore is.
+        let o = run(&env(&f, &s, t("2026-12-06T02:00:00Z")), None);
+        assert_eq!(o, Outcome::NothingToDo);
+        let status = LocalStatus::read(f.status.path(), "L");
+        let problem = status.test_restore_error.expect("reported");
+        assert!(
+            problem.details.iter().any(|d| d.contains("loose.md")),
+            "{problem:?}"
+        );
+    }
+
+    #[test]
+    fn exit_codes_follow_the_outcome() {
+        assert_eq!(Outcome::NothingToDo.exit_code(), 0);
+        assert_eq!(
+            Outcome::Failed {
+                message: String::new()
+            }
+            .exit_code(),
+            1
+        );
+        assert_ne!(Outcome::NotConfigured.exit_code(), 0);
+    }
+}
