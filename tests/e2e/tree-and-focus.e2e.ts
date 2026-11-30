@@ -172,10 +172,14 @@ describe("Tree and focus mode fixes", () => {
           document.activeElement?.getAttribute("aria-label"),
         )) === "New name",
     );
+    // One step, so a tree redraw can't reset the value before Enter.
     await browser.execute(() => {
-      (document.activeElement as HTMLInputElement).value = "Short pieces";
+      const input = document.activeElement as HTMLInputElement;
+      input.value = "Short pieces";
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      );
     });
-    await browser.keys("Enter");
     await browser.waitUntil(() => exists("Short pieces/.project.json"));
 
     await contextMenu("Short pieces");

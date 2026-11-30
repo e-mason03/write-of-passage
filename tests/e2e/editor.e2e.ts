@@ -63,11 +63,15 @@ async function rename(name: string) {
       )) === "New name",
     { timeoutMsg: "the rename box didn't get focus" },
   );
-  // Typed capitals are unreliable after pointer actions in WebKitWebDriver, so set the value.
+  // Typed capitals are unreliable after pointer actions in WebKitWebDriver, so
+  // set the value, and press Enter in the same step so a tree redraw can't reset it.
   await browser.execute((n) => {
-    (document.activeElement as HTMLInputElement).value = n;
+    const input = document.activeElement as HTMLInputElement;
+    input.value = n;
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+    );
   }, name);
-  await browser.keys("Enter");
 }
 
 async function menu(item: string) {

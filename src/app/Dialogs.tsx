@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { onEscape } from "./escape";
 
 /** Renders on <body>, so nothing later in the page can paint over it. */
 export function Overlay({ children }: { children: ReactNode }) {
@@ -29,17 +30,16 @@ export function Modal({
     (first ?? ref.current)?.focus();
     return () => before?.focus?.();
   }, []);
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+  useEffect(() => onEscape(() => close.current()), []);
   return (
     <Overlay>
       <div
         className="backdrop"
         onMouseDown={(e) => e.target === e.currentTarget && onClose()}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") {
-            e.stopPropagation();
-            onClose();
-          }
-        }}
       >
         <div
           ref={ref}

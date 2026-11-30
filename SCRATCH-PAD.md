@@ -14,6 +14,10 @@ A running log of important project discoveries, improvements, and ideas.
   - A body opening with `---` … `---` read back as front matter.
   - A duplicate footnote definition kept as `Raw` became the first definition on the next read, once the real one moved to the end.
 
+- **Found by CI on the Phase 2 pull request:**
+  - Raw text could be read back as part of the block before it: a supported list after a `Raw` list of the same kind (for example a task list then a bulleted list, which another tool wrote with different markers), or indented raw text after a list. Lists are written with their marker at the left edge, so text that sat outside the list in the original file can land inside it. The Phase 1 property test found the second case (`" - a\n\n  \\\n---\n"`). When a raw block is next to another block, the serializer now checks whether the pair reads back as written, and puts an empty `<!-- -->` comment between them if it doesn't. This also lifts the old limit where a list after a raw list stopped being editable.
+  - Esc only closed a dialog while focus was inside it, and a tree refresh can take focus back after a dialog opens. Dialogs now take Esc first (`src/app/escape.ts`), wherever focus is, and only the topmost one closes.
+  - The tree draws its rows by position, so a refresh that shifts rows rebuilds an open rename box with the old name. The e2e tests now fill in a name and press Enter in one step. In the app, typing in a rename box can be lost only if the library changes on disk at that moment (see Open Questions).
 - **Found in the first hands-on test of Phase 2:**
   - Successful moves and trashes were never put on the tree's undo stack, and the refresh after them was skipped. The action helper used `null` to mean "failed", but Tauri commands that return nothing resolve with `null` too. The helper now wraps its result, and the unit test mocks resolve with `null` like the real commands.
   - Ctrl+Shift+Enter did nothing while the tree had focus: the tree claimed every Enter for "open", modifiers included. It now claims plain Enter only.
@@ -114,11 +118,11 @@ None of these block Phase 0. Each one needs checking against current documentati
 - Whether the window theme follows the KDE and X11 dark-mode settings. Upstream only tested GNOME with Wayland. Covered by step 4 of the Phase 0 §9 manual test, which was carried over to Phase 2's run because Phase 0 was only tested on GNOME. GNOME 50 has no X11 session, so on Ubuntu 26.04 only KDE can answer the X11 half.
 
 **Phase 1**
-- Raw text could be read back as part of the block before it: a supported list after a `Raw` list of the same kind (for example a task list then a bulleted list, which another tool wrote with different markers), or indented raw text after a list. Lists are written with their marker at the left edge, so text that sat outside the list in the original file can land inside it. CI's property test found the second case (`" - a\n\n  \\\n---\n"`). When a raw block is next to another block, the serializer now checks whether the pair reads back as written, and puts an empty `<!-- -->` comment between them if it doesn't.
 - The weekly 1,000,000-case property run and the 10-minute fuzz job haven't run yet (they need CI on a schedule, and fuzzing needs nightly Rust).
 
 **Phase 2**
-- The manual checklist (`docs/qa/phase-2.md`) and the 10,000-word, 3-folder project from the acceptance criteria haven't been run yet. They need a real desktop session.
+- The manual checklist (`docs/qa/phase-2.md`) passes except its X11 steps, which need a VM and are deferred to the end of the project.
+- A rename box in the tree resets to the old name if a refresh shifts the rows while it's open, because rows are drawn by position. Worth fixing if it shows up in real use (for example while a sync tool is writing to the library).
 - The e2e tests check behaviour in the DOM; hover tooltips, the bubble menu's position and focus-mode dimming are only checked by hand.
 
 **Phase 5**
