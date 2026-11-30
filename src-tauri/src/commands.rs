@@ -1,6 +1,9 @@
+use crate::backup::restore::Opened;
+use crate::backup::service::Scheduler;
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::library::{self, FolderState, LibraryInfo};
 use crate::logging;
+use crate::secrets::Secrets;
 use crate::settings::{HeaderPresets, Settings, SettingsStore, SettingsWarning};
 use crate::storage::ast::{DocBody, Document, Meta};
 use crate::storage::history;
@@ -13,6 +16,7 @@ use crate::unsaved;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -21,7 +25,13 @@ pub struct AppState {
     pub settings: Mutex<SettingsStore>,
     pub warnings: Mutex<Vec<SettingsWarning>>,
     pub library: Mutex<Option<Arc<Library>>>,
+    pub library_info: Mutex<Option<LibraryInfo>>,
     pub watcher: Mutex<Option<LibraryWatcher>>,
+    pub scheduler: Mutex<Option<Scheduler>>,
+    pub backup_running: Arc<AtomicBool>,
+    /// The snapshot the restore screen has open.
+    pub opened_backup: Mutex<Option<(PathBuf, Arc<Opened>)>>,
+    pub secrets: Mutex<Option<Arc<Secrets>>>,
 }
 
 impl AppState {
@@ -30,7 +40,12 @@ impl AppState {
             settings: Mutex::new(settings),
             warnings: Mutex::new(warnings),
             library: Mutex::new(None),
+            library_info: Mutex::new(None),
             watcher: Mutex::new(None),
+            scheduler: Mutex::new(None),
+            backup_running: Arc::new(AtomicBool::new(false)),
+            opened_backup: Mutex::new(None),
+            secrets: Mutex::new(None),
         }
     }
 }
@@ -44,14 +59,15 @@ pub struct Startup {
     default_library_path: Option<PathBuf>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> AppResult<std::sync::MutexGuard<'_, T>> {
+pub fn lock<T>(m: &Mutex<T>) -> AppResult<std::sync::MutexGuard<'_, T>> {
     m.lock()
         .map_err(|_| AppError::new(ErrorCode::Internal, "Internal state is unavailable."))
 }
 
 /// Opens the index, starts the watcher, and scans in the background so the
 /// window shows before the scan finishes (spec §7.5).
-fn start_library(app: &AppHandle, state: &AppState, root: &Path) -> AppResult<()> {
+pub fn start_library(app: &AppHandle, state: &AppState, root: &Path) -> AppResult<()> {
+    let info = library::open(root)?;
     let device_id = lock(&state.settings)?.get().device_id.to_string();
     let emitter = app.clone();
     let lib = Library::open(
@@ -69,6 +85,13 @@ fn start_library(app: &AppHandle, state: &AppState, root: &Path) -> AppResult<()
         Err(e) => tracing::warn!(error = %e, "file watcher unavailable"),
     }
     *lock(&state.library)? = Some(lib.clone());
+    *lock(&state.scheduler)? = None;
+    if let Err(e) =
+        crate::backup_commands::start_scheduler(app, state, root, &info.library_id.to_string())
+    {
+        tracing::warn!(error = %e, "backup scheduler unavailable");
+    }
+    *lock(&state.library_info)? = Some(info);
     let weak = Arc::downgrade(&lib);
     std::thread::spawn(move || {
         let result = match lib.fresh() {
@@ -88,6 +111,16 @@ fn start_library(app: &AppHandle, state: &AppState, root: &Path) -> AppResult<()
     Ok(())
 }
 
+/// Closes the library: no watcher, scheduler or open snapshot (before a
+/// whole-library restore).
+pub fn stop_library(state: &AppState) -> AppResult<()> {
+    *lock(&state.scheduler)? = None;
+    *lock(&state.watcher)? = None;
+    *lock(&state.library)? = None;
+    *lock(&state.library_info)? = None;
+    Ok(())
+}
+
 /// Empties old trash entries now and every 24 hours while the library is open (Phase 2 §4.3).
 fn purge_daily(lib: std::sync::Weak<Library>) {
     const DAY: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
@@ -100,6 +133,12 @@ fn purge_daily(lib: std::sync::Weak<Library>) {
         drop(lib);
         std::thread::sleep(DAY);
     }
+}
+
+pub fn library_of(state: &AppState) -> AppResult<Arc<Library>> {
+    lock(&state.library)?
+        .clone()
+        .ok_or_else(|| AppError::new(ErrorCode::LibraryNotOpen, "No library is open."))
 }
 
 fn library(state: &State<AppState>) -> AppResult<Arc<Library>> {

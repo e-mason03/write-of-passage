@@ -26,7 +26,7 @@ impl Secret {
         Self(Zeroizing::new(bytes))
     }
 
-    pub fn from_str(s: &str) -> Self {
+    pub fn from_text(s: &str) -> Self {
         Self::new(s.as_bytes().to_vec())
     }
 
@@ -332,7 +332,7 @@ mod tests {
 
     #[test]
     fn secrets_never_print_their_value() {
-        let s = Secret::from_str("hunter2-token");
+        let s = Secret::from_text("hunter2-token");
         assert_eq!(format!("{s:?}"), "Secret(<hidden>)");
         assert!(!format!("{:?}", Some(s.clone())).contains("hunter2"));
     }
@@ -345,9 +345,9 @@ mod tests {
         assert!(s.locked());
         assert!(matches!(s.get("k"), Err(Error::Locked)));
         s.unlock("correct horse").unwrap();
-        s.set(BACKUP_IDENTITY, &Secret::from_str("AGE-SECRET-KEY-1XYZ"))
+        s.set(BACKUP_IDENTITY, &Secret::from_text("AGE-SECRET-KEY-1XYZ"))
             .unwrap();
-        s.set("target:1:token", &Secret::from_str("t")).unwrap();
+        s.set("target:1:token", &Secret::from_text("t")).unwrap();
         let raw = std::fs::read(&path).unwrap();
         assert!(!String::from_utf8_lossy(&raw).contains("AGE-SECRET-KEY"));
         use std::os::unix::fs::PermissionsExt;
@@ -392,7 +392,7 @@ mod tests {
         let s = Secrets::init(dir.path().join("unused.age"));
         assert_eq!(s.kind(), Kind::Keyring);
         let key = format!("test:{}", uuid::Uuid::new_v4());
-        s.set(&key, &Secret::from_str("value")).unwrap();
+        s.set(&key, &Secret::from_text("value")).unwrap();
         assert_eq!(s.get(&key).unwrap().unwrap().expose_str(), Some("value"));
         s.delete(&key).unwrap();
         assert!(s.get(&key).unwrap().is_none());

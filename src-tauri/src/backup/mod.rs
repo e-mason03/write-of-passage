@@ -6,6 +6,7 @@ pub mod manifest;
 pub mod restore;
 pub mod rotation;
 pub mod run;
+pub mod service;
 pub mod snapshot;
 pub mod state;
 pub mod systemd;
