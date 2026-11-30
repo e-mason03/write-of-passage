@@ -52,7 +52,13 @@ function setup() {
   } as unknown as Ipc;
   const ws = createWorkspace(ipc);
   ws.setState({ tree });
-  const hooks = { flush: vi.fn(async () => true), renamed: vi.fn() };
+  const hooks = {
+    flush: vi.fn(async () => true),
+    renamed: vi.fn(),
+    snapshot: vi.fn(async () => true),
+    restoreVersion: vi.fn(async () => true),
+    currentText: vi.fn(async () => ""),
+  };
   ws.getState().set({ editorHooks: hooks });
   return { ipc, ws, hooks, act: createActions(ws, ipc) };
 }

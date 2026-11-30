@@ -25,6 +25,7 @@ export function Toolbar({
   onFont,
   onSize,
   onFocusMode,
+  onHistory,
 }: {
   editor: Editor;
   font: FontId;
@@ -33,6 +34,7 @@ export function Toolbar({
   onFont: (f: FontId) => void;
   onSize: (s: number) => void;
   onFocusMode: () => void;
+  onHistory: () => void;
 }) {
   const state = useEditorState({
     editor,
@@ -99,6 +101,9 @@ export function Toolbar({
         onClick={onFocusMode}
       >
         Focus
+      </button>
+      <button onClick={onHistory} title="Version history… (Ctrl+Shift+H)">
+        History
       </button>
       <div className="popover-anchor" ref={popover}>
         <button

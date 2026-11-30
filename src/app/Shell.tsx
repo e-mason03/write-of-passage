@@ -11,6 +11,7 @@ import { ipc, type LibraryInfo, type UnsavedMirror } from "../lib/ipc";
 import { createActions } from "../library/actions";
 import { defaultFolder, findNode, folderCount } from "../library/tree";
 import type { FolderCount } from "../lib/ipc";
+import { HistoryPanel } from "../panels/history/HistoryPanel";
 import { ProjectsPanel } from "../panels/projects/ProjectsPanel";
 import { useSettings } from "../settings/context";
 import type { Variant } from "../theme/tokens";
@@ -63,6 +64,8 @@ function ShellInner({
   const wordsPerPage = useSettings((s) => s.settings.editor.words_per_page);
   const update = useSettings((s) => s.update);
   const focusMode = useWorkspace((s) => s.focusMode);
+  const rightPanel = useWorkspace((s) => s.rightPanel);
+  const rightTitle = rightPanel === "history" ? "Version history" : "Goals";
   const quickOpen = useWorkspace((s) => s.quickOpen);
   const settings = useWorkspace((s) => s.settings);
   const notice = useWorkspace((s) => s.notice);
@@ -147,7 +150,12 @@ function ShellInner({
       }
       if (!e.ctrlKey || e.altKey || e.metaKey) return;
       const key = e.key.toLowerCase();
-      if (e.shiftKey && key === "f") {
+      if (e.shiftKey && key === "h") {
+        e.preventDefault();
+        ws.getState().toggleHistory();
+        if (layout.right_collapsed)
+          void update({ layout: { right_collapsed: false } });
+      } else if (e.shiftKey && key === "f") {
         e.preventDefault();
         ws.getState().set({ searchOpen: true, focusMode: false });
         if (layout.left_collapsed)
@@ -299,13 +307,13 @@ function ShellInner({
           <button
             className="collapsed-tab"
             onClick={() => toggle("right")}
-            aria-label="Show Goals panel"
+            aria-label={`Show ${rightTitle} panel`}
             title="Show (Ctrl+Shift+\)"
           >
             <span className="arrow" aria-hidden="true">
               ‹
             </span>
-            Goals
+            {rightTitle}
           </button>
         ) : (
           <>
@@ -313,21 +321,36 @@ function ShellInner({
             <aside
               className="panel"
               style={{ width: width("right") }}
-              aria-label="Goals"
+              aria-label={rightTitle}
             >
               <header>
-                Goals
-                <button
-                  onClick={() => toggle("right")}
-                  aria-label="Hide Goals panel"
-                  title="Hide (Ctrl+Shift+\)"
-                >
-                  ›
-                </button>
+                {rightTitle}
+                <span>
+                  {rightPanel === "history" && (
+                    <button
+                      onClick={() => ws.getState().toggleHistory()}
+                      aria-label="Close version history"
+                      title="Back to Goals (Ctrl+Shift+H)"
+                    >
+                      ×
+                    </button>
+                  )}
+                  <button
+                    onClick={() => toggle("right")}
+                    aria-label={`Hide ${rightTitle} panel`}
+                    title="Hide (Ctrl+Shift+\)"
+                  >
+                    ›
+                  </button>
+                </span>
               </header>
-              <p className="placeholder muted">
-                Your writing goals will appear here.
-              </p>
+              {rightPanel === "history" ? (
+                <HistoryPanel />
+              ) : (
+                <p className="placeholder muted">
+                  Your writing goals will appear here.
+                </p>
+              )}
             </aside>
           </>
         )}

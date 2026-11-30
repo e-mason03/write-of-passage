@@ -10,6 +10,7 @@ import {
   type UnsavedMirror,
 } from "../lib/ipc";
 import type { SaveState } from "../editor/autosave";
+import type { DocBody } from "../storage/ast";
 import { UndoStack } from "../library/undo";
 
 export interface EditorStatus {
@@ -23,7 +24,16 @@ export interface EditorStatus {
 export interface EditorHooks {
   flush: () => Promise<boolean>;
   renamed: (id: string, title: string, hash: string | null) => void;
+  /** "Save a version now" (Phase 3 §2.2). */
+  snapshot: (name?: string) => Promise<boolean>;
+  /** "Restore this version" over the open document. */
+  restoreVersion: (ast: DocBody) => Promise<boolean>;
+  /** The open document's plain text, for the history diff. */
+  currentText: () => Promise<string>;
 }
+
+/** What the right-hand panel shows. */
+export type RightPanel = "goals" | "history";
 
 export interface WorkspaceState {
   tree: TreeNode[];
@@ -41,6 +51,7 @@ export interface WorkspaceState {
   /** The keyboard shortcuts list (Ctrl+/). */
   shortcutsOpen: boolean;
   focusMode: boolean;
+  rightPanel: RightPanel;
   searchOpen: boolean;
   quickOpen: boolean;
   settings: {
@@ -57,6 +68,8 @@ export interface WorkspaceState {
   refresh: () => Promise<void>;
   open: (id: string | null, query?: string | null, focus?: boolean) => void;
   notify: (text: string, detail?: string) => void;
+  /** Version history in the right panel, or back to Goals (Ctrl+Shift+H). */
+  toggleHistory: () => void;
   set: (patch: Partial<WorkspaceState>) => void;
 }
 
@@ -75,6 +88,7 @@ export function createWorkspace(ipc: Ipc) {
     statusFolder: null,
     shortcutsOpen: false,
     focusMode: false,
+    rightPanel: "goals",
     searchOpen: false,
     quickOpen: false,
     settings: null,
@@ -107,6 +121,11 @@ export function createWorkspace(ipc: Ipc) {
       set({ notice: { text, detail } });
       noticeTimer = setTimeout(() => set({ notice: null }), NOTICE_MS);
     },
+    toggleHistory: () =>
+      set({
+        rightPanel: get().rightPanel === "history" ? "goals" : "history",
+        focusMode: false,
+      }),
     set: (patch) => set(patch),
   }));
 }

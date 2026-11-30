@@ -1,0 +1,76 @@
+.history {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px 12px;
+}
+.save-version {
+  display: flex;
+  gap: 6px;
+}
+.save-version input {
+  flex: 1;
+  min-width: 0;
+}
+.history-list,
+.history-list ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.history-list h4 {
+  margin: 10px 0 4px;
+  font-size: 0.85em;
+  color: var(--wop-text-muted);
+}
+.history-entry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 1px solid transparent;
+  padding: 4px 6px;
+}
+.history-entry[aria-pressed="true"] {
+  border-color: var(--wop-border);
+  background: var(--wop-surface-2);
+}
+.history-entry .words,
+.history-entry .change {
+  color: var(--wop-text-muted);
+  font-size: 0.9em;
+}
+.history-entry .name {
+  flex-basis: 100%;
+  font-style: italic;
+}
+.history-preview {
+  border-top: 1px solid var(--wop-border);
+  padding-top: 8px;
+}
+.history-doc,
+.history-diff {
+  max-height: 40vh;
+  overflow: auto;
+  border: 1px solid var(--wop-border);
+  padding: 8px;
+  font-family: var(--doc-font, inherit);
+}
+.history-diff {
+  white-space: pre-wrap;
+}
+.history-diff ins {
+  text-decoration: none;
+  background: color-mix(in oklab, var(--wop-fill) 45%, transparent);
+}
+.history-diff del {
+  background: color-mix(in oklab, var(--wop-highlight) 30%, transparent);
+}
+.history-preview .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}

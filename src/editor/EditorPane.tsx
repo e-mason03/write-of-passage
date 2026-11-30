@@ -164,6 +164,9 @@ export function EditorPane({ libraryId }: { libraryId: string }) {
         renamed: (id, title, hash) => {
           if (session.id === id) session.renamed(title, hash);
         },
+        snapshot: (name) => session.snapshot("manual", name),
+        restoreVersion: (ast) => session.restoreVersion(ast),
+        currentText: () => session.currentText(),
       },
     });
     // Tests drive the editor through this.
@@ -307,7 +310,7 @@ export function EditorPane({ libraryId }: { libraryId: string }) {
       .onCloseRequested(async (event) => {
         event.preventDefault();
         const saved = await Promise.race([
-          session ? session.flush() : Promise.resolve(true),
+          session ? session.flushForQuit() : Promise.resolve(true),
           new Promise<boolean>((r) => setTimeout(() => r(false), QUIT_WAIT_MS)),
         ]);
         if (saved && !session?.view.conflict) await win.destroy();
@@ -402,6 +405,11 @@ export function EditorPane({ libraryId }: { libraryId: string }) {
           onFont={(f) => s?.setMeta({ font: f })}
           onSize={(n) => s?.setMeta({ size: n })}
           onFocusMode={() => ws.getState().set({ focusMode: true })}
+          onHistory={() => {
+            ws.getState().toggleHistory();
+            if (settingsApi.getState().settings.layout.right_collapsed)
+              void update({ layout: { right_collapsed: false } });
+          }}
         />
       )}
       {view?.conflict && (

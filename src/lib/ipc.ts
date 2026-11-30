@@ -187,6 +187,38 @@ export interface Rebuilt {
   ms: number;
 }
 
+/** Why a version-history snapshot was taken (Phase 3 §2.1). */
+export type HistoryReason =
+  | "interval"
+  | "close"
+  | "before-restore"
+  | "before-reload"
+  | "before-overwrite"
+  | "manual";
+
+export interface HistorySnapshot {
+  doc_id: string;
+  /** RFC 3339 in UTC, with milliseconds; identifies the snapshot. */
+  taken_at: string;
+  reason: HistoryReason;
+  name: string | null;
+  word_count: number;
+  size_bytes: number;
+}
+
+/** A history list entry, with the words added and removed since the one before. */
+export interface HistoryEntry extends HistorySnapshot {
+  added: number | null;
+  removed: number | null;
+}
+
+export interface HistoryVersion extends DocLoad {
+  entry: HistorySnapshot;
+  markdown: string;
+  /** Plain text, for the word diff. */
+  text: string;
+}
+
 /** A `doc-conflict` error carries the version on disk as its detail. */
 export type DocConflictDetail = DocLoad;
 
@@ -284,6 +316,28 @@ export function createIpc(call: Invoke) {
       send<void>("unsaved_write", { id, content }),
     unsavedList: () => send<UnsavedMirror[]>("unsaved_list"),
     unsavedDiscard: (id: string) => send<void>("unsaved_discard", { id }),
+    historyList: (docId: string) =>
+      send<HistoryEntry[]>("history_list", { docId }),
+    historyVersion: (docId: string, takenAt: string) =>
+      send<HistoryVersion>("history_version", { docId, takenAt }),
+    /** Snapshots the file, or `content` when the editor's version is about to be lost. */
+    historyTake: (
+      docId: string,
+      reason: HistoryReason,
+      name?: string | null,
+      content?: { meta: Meta; ast: DocBody } | null,
+    ) =>
+      send<HistorySnapshot | null>("history_take", {
+        docId,
+        reason,
+        name: name ?? null,
+        meta: content?.meta ?? null,
+        ast: content?.ast ?? null,
+      }),
+    historyRestoreAsNew: (docId: string, takenAt: string) =>
+      send<TreeNode>("history_restore_as_new", { docId, takenAt }),
+    docPlainText: (meta: Meta, ast: DocBody) =>
+      send<string>("doc_plain_text", { meta, ast }),
     logFrontend: (level: "error" | "warn" | "info", message: string) =>
       send<void>("log_frontend", { level, message }),
   };

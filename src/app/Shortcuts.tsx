@@ -30,6 +30,7 @@ export const SHORTCUTS: { group: string; items: [string, string][] }[] = [
       ["New document", "Ctrl+N"],
       ["Open a document by title", "Ctrl+P"],
       ["Search the library", "Ctrl+Shift+F"],
+      ["Version history", "Ctrl+Shift+H"],
       ["Undo in the tree", "Ctrl+Z (tree focused)"],
       ["Rename / delete / duplicate", "F2 / Delete / Ctrl+D (tree focused)"],
       ["Move up / down", "Alt+↑ / Alt+↓ (tree focused)"],
