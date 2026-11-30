@@ -256,6 +256,11 @@ describe("Tree and focus mode fixes", () => {
       expect.stringContaining("Ctrl+Shift+Enter"),
     );
     await browser.keys("Escape");
+    // Its overlay would catch the next test's clicks.
+    await $("[aria-label='Keyboard shortcuts']").waitForExist({
+      reverse: true,
+      timeoutMsg: "Esc didn't close the shortcuts list",
+    });
   });
 
   it("has no Close button on the delete-permanently confirmation", async () => {
