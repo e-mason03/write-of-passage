@@ -114,16 +114,21 @@ fn context(app: &AppHandle, state: &AppState) -> AppResult<Context> {
         .ok_or_else(|| AppError::new(ErrorCode::LibraryNotOpen, "No library is open."))?;
     let settings = lock(&state.settings)?.get().backup.clone();
     let emitter = app.clone();
-    let identity = {
-        let s = lock(&state.secrets)?.clone();
-        s.filter(|s| !s.locked())
-            .and_then(|s| service::identity(Some(&s), None))
+    // Looked up only when needed, on the backup's own thread: a keyring call
+    // blocks, and may wait for an unlock prompt.
+    let identity_app = app.clone();
+    let identity = move || {
+        let st = identity_app.state::<AppState>();
+        let s = st.secrets.lock().ok()?.clone()?;
+        (!s.locked())
+            .then(|| service::identity(Some(&s), None))
+            .flatten()
     };
     Ok(Context {
         root: info.path.clone(),
         library_id: info.library_id.to_string(),
         settings: Arc::new(move || settings.clone()),
-        identity: Arc::new(move || identity.clone()),
+        identity: Arc::new(identity),
         status_dir: status_dir()?,
         fallback_dir: state::default_fallback_dir(),
         on_run: Arc::new(move |o: &Outcome| {
@@ -296,23 +301,27 @@ pub async fn backup_open(
     path: PathBuf,
     recovery_key: Option<String>,
 ) -> AppResult<OpenedView> {
-    let state = app.state::<AppState>();
-    let identity = {
-        let s = lock(&state.secrets)?.clone();
-        service::identity(
-            s.filter(|s| !s.locked()).as_deref(),
-            recovery_key.as_deref(),
-        )
-    };
-    if recovery_key.is_some() && identity.is_none() {
-        return Err(AppError::new(
-            ErrorCode::BackupNeedsKey,
-            "That isn't a valid recovery key.",
-        ));
-    }
     let scratch = status_dir()?.join("restore");
     let app2 = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        // Keyring calls block, so only on this thread, and only for an archive.
+        let encrypted = path.to_string_lossy().ends_with(snapshot::ENCRYPTED_EXT);
+        let identity = if !encrypted {
+            None
+        } else {
+            let s = lock(&app2.state::<AppState>().secrets)?.clone();
+            let id = service::identity(
+                s.filter(|s| !s.locked()).as_deref(),
+                recovery_key.as_deref(),
+            );
+            if recovery_key.is_some() && id.is_none() {
+                return Err(AppError::new(
+                    ErrorCode::BackupNeedsKey,
+                    "That isn't a valid recovery key.",
+                ));
+            }
+            id
+        };
         let o = restore::open(&path, identity.as_ref(), &scratch).map_err(|e| match e {
             OpenError::NeedsKey => AppError::new(ErrorCode::BackupNeedsKey, "This backup is encrypted. Enter its recovery key."),
             OpenError::Io(e) => {

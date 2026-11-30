@@ -14,6 +14,10 @@ A running log of important project discoveries, improvements, and ideas.
   - A body opening with `---` … `---` read back as front matter.
   - A duplicate footnote definition kept as `Raw` became the first definition on the next read, once the real one moved to the end.
 
+- **Found while building Phase 3:**
+  - "Back up now" hung in the e2e run. The command read the backup identity from the keyring up front, on an async runtime thread, even with encryption off; the blocking Secret Service call stalled there. The identity is now looked up only when an encrypted snapshot needs checking or opening, on the backup's own thread.
+  - Snapshot names have one-second precision, so two backups in the same second (a manual "Back up now" straight after a scheduled run, or the retry after a failed check) collided and the second failed. The writer now moves to the next free second.
+
 - **Found by CI on the Phase 2 pull request:**
   - Raw text could be read back as part of the block before it: a supported list after a `Raw` list of the same kind (for example a task list then a bulleted list, which another tool wrote with different markers), or indented raw text after a list. Lists are written with their marker at the left edge, so text that sat outside the list in the original file can land inside it. The Phase 1 property test found the second case (`" - a\n\n  \\\n---\n"`). When a raw block is next to another block, the serializer now checks whether the pair reads back as written, and puts an empty `<!-- -->` comment between them if it doesn't. This also lifts the old limit where a list after a raw list stopped being editable.
   - Esc only closed a dialog while focus was inside it, and a tree refresh can take focus back after a dialog opens. Dialogs now take Esc first (`src/app/escape.ts`), wherever focus is, and only the topmost one closes.
@@ -57,6 +61,9 @@ A running log of important project discoveries, improvements, and ideas.
 - Show the unreferenced footnotes the parser creates from duplicate definitions, with an option to delete them.
 - Reopen the last document on launch. Phase 2 starts with nothing open.
 - A "restart numbering" alternative for lists, if users ask: today it takes a paragraph between two lists (Phase 2 §2.4).
+- **Git mode** ([Phase 3 §9](docs/specs/phase-3-backups.md)), the phase's stretch goal, wasn't built. It may slip to Phase 7 as the spec allows.
+- A proper document menu. Phase 3's "Version history…" is a History button on the editor toolbar for now, with Ctrl+Shift+H.
+- Show the snapshots' history in the restore screen's tree, so a document can be restored from a version other than the snapshot's.
 - v2: macOS and Windows, multi-device sync (maybe a CRDT layer later), and images in documents.
 
 ## Technical Discoveries
@@ -109,6 +116,24 @@ A running log of important project discoveries, improvements, and ideas.
   - Killing `tauri-driver` leaves the app it launched running. `wdio.conf.ts` now ends every app started with the run's throwaway HOME.
 - **`tauri-plugin-single-instance` hands a second launch to the running app,** so `--backup-now` must be handled before the plugin is set up ([Phase 3 §6](docs/specs/phase-3-backups.md)).
 
+- **keyring 4 is an all-in-one crate for its CLI.** The library API is `keyring-core` plus a store crate; the app uses `zbus-secret-service-keyring-store` with `rt-tokio-crypto-rust`. Its calls block, so they run on plain threads, never on a Tokio worker (checked November 2026, keyring-core 1.1, store 1.0.1).
+- **age's scrypt is very slow in debug builds** (about 20 s for a handful of operations at the default work factor), so the secrets tests lower it with `set_work_factor(10)` under `cfg(test)`. Release builds keep age's default.
+- **Failpoints are global to the process,** so a test that turns one on can break unrelated tests running in parallel. The backup crash test does what the safe-write one does: it reruns itself as a child process and aborts there.
+- **`std::fs::File::try_lock` is `flock` on Linux** (stable since Rust 1.89), so the backup locks need no extra crate.
+- **SQLite's `VACUUM INTO` works from a connection that only reads,** and it's safe while the app writes, so the index snapshot never copies the live file.
+- **Phase 3 decisions where the spec left room:**
+  - Before the first write to a document with no history, the file as it is on disk is kept as a snapshot, so an imported or outside-edited original isn't lost.
+  - History retention buckets hours in UTC (DST never merges or splits them) and days in local time. GFS rotation does the same for hours, and uses local days, ISO weeks and months.
+  - Both retention rules keep anything dated after "now", so a clock that jumps back never deletes recent snapshots. Rotation also always keeps the newest valid snapshot.
+  - "+120 / −35" in the history list counts words as bags (a word moved isn't counted), from each snapshot's Markdown body.
+  - After a first successful backup, a missing `wop-backup-<id>` folder at the location counts as "drive not there" rather than a fresh start. This keeps backups out of an empty mount point when the drive is unplugged.
+  - The weekly test restore compares the restored index with the document count recorded when the index was copied (`index_documents` in the manifest). A headless run's index may lag behind the files, so comparing it with the files' count would raise false alarms.
+  - Failed (`_FAILED`) snapshots are deleted after 30 days.
+  - "Back up now" makes an hourly (incremental) snapshot.
+  - Whole-library restore leaves hidden top-level entries other than `.wop` alone (a `.git` folder, a sync tool's marker). If the backup location is unavailable, the pre-restore copy goes to the local fallback folder; if that fails too, nothing is restored.
+  - Replacing a project gives the copy moved to Trash new ids, so the restored items keep theirs (otherwise the rescan's duplicate-id rule would favour the trashed copy).
+  - The scheduler is a plain thread at nice 10, not a Tokio task: it only sleeps and runs blocking file work.
+
 ## Blockers & Open Questions
 
 <!-- Document unresolved technical challenges and questions. -->
@@ -126,6 +151,10 @@ None of these block Phase 0. Each one needs checking against current documentati
 - The manual checklist (`docs/qa/phase-2.md`) passes except its X11 steps, which need a VM and are deferred to the end of the project.
 - A rename box in the tree resets to the old name if a refresh shifts the rows while it's open, because rows are drawn by position. Worth fixing if it shows up in real use (for example while a sync tool is writing to the library).
 - The e2e tests check behaviour in the DOM; hover tooltips, the bubble menu's position and focus-mode dimming are only checked by hand.
+
+**Phase 3**
+- The manual checklist (`docs/qa/phase-3.md`) hasn't been run, including the timer on the four configurations and restoring an encrypted backup on a clean account.
+- The keyring, FAT hard-link and `systemd-analyze` tests only run fully in CI (the keyring one is `#[ignore]` locally, so it never touches a real keyring). The new CI step that runs them hasn't run yet.
 
 **Phase 5**
 - The value Ghost's Admin API expects in the `Accept-Version` header.

@@ -74,6 +74,7 @@ export const config: WebdriverIO.Config = {
     "./editor.e2e.ts",
     "./tree-and-focus.e2e.ts",
     "./performance.e2e.ts",
+    "./backups.e2e.ts",
   ],
   maxInstances: 1,
   hostname: "127.0.0.1",
