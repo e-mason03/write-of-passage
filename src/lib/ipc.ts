@@ -17,6 +17,11 @@ export type ErrorCode =
   | "name-invalid"
   | "not-allowed"
   | "link-invalid"
+  | "backup-location-invalid"
+  | "backup-failed"
+  | "backup-needs-key"
+  | "secrets-locked"
+  | "secrets-unavailable"
   | "io"
   | "internal";
 
@@ -68,6 +73,19 @@ export interface EditorSettings {
   header_presets: HeaderPresets;
 }
 
+/** Scheduled library backups (Phase 3 §3.1). */
+export interface BackupSettings {
+  enabled: boolean;
+  location: string | null;
+  hourly: boolean;
+  /** Local time, HH:MM. */
+  daily_at: string;
+  encrypt: boolean;
+  recipient: string | null;
+  systemd_timer: boolean;
+  nagged: boolean;
+}
+
 export interface Settings {
   schema_version: number;
   device_id: string;
@@ -84,6 +102,7 @@ export interface Settings {
   /** By library id. */
   tree_state: Record<string, TreeState>;
   view: { show_word_counts: boolean; folder_count: FolderCount };
+  backup: BackupSettings;
 }
 
 export type DeepPartial<T> = {
@@ -219,6 +238,102 @@ export interface HistoryVersion extends DocLoad {
   text: string;
 }
 
+export type BackupKind = "hourly" | "daily" | "pre-restore" | "export";
+
+export interface BackupProblem {
+  at: string;
+  message: string;
+  details: string[];
+}
+
+export interface BackupCheck {
+  at: string;
+  snapshot: string;
+  ok: boolean;
+  problems: string[];
+}
+
+export type TimerUnavailable =
+  { reason: "dev-profile" } | { reason: "no-systemd" } | { reason: "no-home" };
+
+export interface BackupStatus {
+  enabled: boolean;
+  location: string | null;
+  running: boolean;
+  last_success: string | null;
+  overdue: "none" | "amber" | "red";
+  unavailable_since: string | null;
+  fallback_last: string | null;
+  hardlinks: boolean | null;
+  problems: BackupProblem[];
+  last_verify: BackupCheck | null;
+  last_test_restore: BackupCheck | null;
+  encrypt: boolean;
+  timer: { enabled: boolean; unavailable: TimerUnavailable | null };
+  disk_use: number | null;
+  snapshots: number;
+}
+
+export type LocationCheck =
+  | { result: "ok"; same_disk: boolean; hardlinks: boolean }
+  | { result: "inside-library" }
+  | { result: "not-folder" }
+  | { result: "not-writable" };
+
+export type BackupOutcome =
+  | { outcome: "disabled" }
+  | { outcome: "not-configured" }
+  | { outcome: "nothing-to-do" }
+  | { outcome: "busy" }
+  | { outcome: "unavailable"; fallback: string | null }
+  | { outcome: "done"; kind: BackupKind; snapshot: string; retried: boolean }
+  | { outcome: "failed"; message: string };
+
+export interface BackupSummary {
+  kind: BackupKind;
+  created: string;
+  documents: number;
+  words: number;
+  size: number;
+}
+
+/** One row of the restore screen's snapshot list. */
+export interface SnapshotListed {
+  path: string;
+  origin: "location" | "fallback" | "file";
+  kind: BackupKind;
+  at: string;
+  encrypted: boolean;
+  documents: number | null;
+  words: number | null;
+  size: number | null;
+  check: "verified" | "failed" | "checksum-only" | "unchecked";
+}
+
+export interface SnapNode {
+  kind: NodeKind;
+  id: string | null;
+  name: string;
+  /** Relative to the snapshot's library folder. */
+  rel: string;
+  children: SnapNode[];
+}
+
+export interface OpenedBackup {
+  summary: BackupSummary;
+  /** Problems found checking an opened file; shown as a warning. */
+  problems: string[];
+  tree: SnapNode[];
+}
+
+export type RestoreMode = "copy" | "replace";
+
+export interface SecretsStatus {
+  ready: boolean;
+  kind: "keyring" | "file" | null;
+  locked: boolean;
+}
+
 /** A `doc-conflict` error carries the version on disk as its detail. */
 export type DocConflictDetail = DocLoad;
 
@@ -229,6 +344,8 @@ export interface LibraryEvents {
   "doc://removed": { id: string };
   /** The inotify watch limit was hit; changes are now polled every 5 s. */
   "library://watch-polling": Record<string, never>;
+  /** A backup run finished (Phase 3). */
+  "backup://status": { outcome: BackupOutcome };
 }
 
 export const UNSORTED_ID = "00000000-0000-0000-0000-000000000000";
@@ -338,6 +455,35 @@ export function createIpc(call: Invoke) {
       send<TreeNode>("history_restore_as_new", { docId, takenAt }),
     docPlainText: (meta: Meta, ast: DocBody) =>
       send<string>("doc_plain_text", { meta, ast }),
+    backupStatus: () => send<BackupStatus | null>("backup_status"),
+    backupCheckLocation: (path: string) =>
+      send<LocationCheck>("backup_check_location", { path }),
+    backupSetLocation: (path: string | null) =>
+      send<Settings>("backup_set_location", { path }),
+    backupNow: (kind: BackupKind | null = null) =>
+      send<BackupOutcome>("backup_now", { kind }),
+    backupExportZip: (path: string) =>
+      send<BackupSummary>("backup_export_zip", { path }),
+    backupList: (opened: string[]) =>
+      send<SnapshotListed[]>("backup_list", { opened }),
+    backupOpen: (path: string, recoveryKey: string | null = null) =>
+      send<OpenedBackup>("backup_open", { path, recoveryKey }),
+    backupClose: () => send<void>("backup_close"),
+    backupRestoreDocument: (rel: string, mode: RestoreMode) =>
+      send<TreeNode>("backup_restore_document", { rel, mode }),
+    backupRestoreProject: (rel: string, mode: RestoreMode) =>
+      send<TreeNode>("backup_restore_project", { rel, mode }),
+    backupRestoreLibrary: () => send<LibraryInfo>("backup_restore_library"),
+    backupTimerSet: (enabled: boolean) =>
+      send<Settings>("backup_timer_set", { enabled }),
+    backupEncryptionEnable: () =>
+      send<{ recovery_key: string; settings: Settings }>(
+        "backup_encryption_enable",
+      ),
+    backupEncryptionDisable: () => send<Settings>("backup_encryption_disable"),
+    secretsStatus: () => send<SecretsStatus>("secrets_status"),
+    secretsUnlock: (passphrase: string) =>
+      send<void>("secrets_unlock", { passphrase }),
     logFrontend: (level: "error" | "warn" | "info", message: string) =>
       send<void>("log_frontend", { level, message }),
   };

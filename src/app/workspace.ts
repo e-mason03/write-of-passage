@@ -55,7 +55,7 @@ export interface WorkspaceState {
   searchOpen: boolean;
   quickOpen: boolean;
   settings: {
-    tab: "appearance" | "editor" | "headings";
+    tab: "appearance" | "editor" | "headings" | "backups";
     projectId: string | null;
   } | null;
   notice: { text: string; detail?: string } | null;

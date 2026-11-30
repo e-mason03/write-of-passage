@@ -1,16 +1,18 @@
 import type { FolderCount } from "../lib/ipc";
 import type { Variant } from "../theme/tokens";
 import { useSettings } from "../settings/context";
+import { BackupsPanel } from "../backup/BackupsPanel";
 import { Appearance } from "./Appearance";
 import { Modal } from "./Dialogs";
 import { HeadingsSettings } from "./HeadingsSettings";
 
-export type SettingsTab = "appearance" | "editor" | "headings";
+export type SettingsTab = "appearance" | "editor" | "headings" | "backups";
 
 const TABS: { id: SettingsTab; label: string }[] = [
   { id: "appearance", label: "Appearance" },
   { id: "editor", label: "Editor" },
   { id: "headings", label: "Headings" },
+  { id: "backups", label: "Backups" },
 ];
 
 export function SettingsDialog({
@@ -48,6 +50,7 @@ export function SettingsDialog({
         {tab === "headings" && (
           <HeadingsSettings projectId={projectId} projectName={projectName} />
         )}
+        {tab === "backups" && <BackupsPanel />}
       </div>
     </Modal>
   );

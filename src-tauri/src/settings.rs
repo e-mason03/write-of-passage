@@ -243,6 +243,8 @@ pub struct BackupSettings {
     /// The age public key (`age1…`) once encryption is on (spec §8).
     pub recipient: Option<String>,
     pub systemd_timer: bool,
+    /// The one-time "set up backups" reminder has been shown (spec §3.1).
+    pub nagged: bool,
 }
 
 impl Default for BackupSettings {
@@ -255,6 +257,7 @@ impl Default for BackupSettings {
             encrypt: false,
             recipient: None,
             systemd_timer: false,
+            nagged: false,
         }
     }
 }

@@ -1,0 +1,105 @@
+.backups .mono,
+.restore .mono,
+.backup-problem .mono {
+  font-family: var(--font-mono, monospace);
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+.backup-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 12px;
+  margin: 0;
+}
+.backup-facts dt {
+  color: var(--wop-text-muted);
+}
+.backup-facts dd {
+  margin: 0;
+}
+.backup-problem {
+  border-left: 3px solid var(--wop-highlight);
+  padding: 4px 8px;
+  margin: 8px 0;
+}
+.backup-problem ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.recovery-key {
+  padding: 8px;
+  border: 1px solid var(--wop-border);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.backup-badge.tone-ok,
+.backup-badge.tone-muted {
+  color: var(--wop-text-muted);
+}
+.backup-badge.tone-notice,
+.backup-badge.tone-busy {
+  color: var(--wop-text);
+}
+.backup-badge.tone-amber {
+  color: var(--wop-text);
+  background: color-mix(in oklab, #e0a000 35%, transparent);
+  padding: 0 6px;
+}
+.backup-badge.tone-red {
+  color: var(--wop-text);
+  background: color-mix(in oklab, #d03030 45%, transparent);
+  padding: 0 6px;
+  font-weight: 600;
+}
+.dialog.restore {
+  width: min(960px, 92vw);
+}
+.restore-columns {
+  display: grid;
+  grid-template-columns: 1fr 1.3fr;
+  gap: 16px;
+  max-height: 65vh;
+}
+.restore-columns > section {
+  overflow: auto;
+}
+.snapshot-list,
+.snap-tree,
+.snap-tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.snap-tree ul {
+  padding-left: 16px;
+}
+.snapshot-list button {
+  display: grid;
+  width: 100%;
+  text-align: left;
+  gap: 2px;
+  margin: 2px 0;
+}
+.snapshot-list button[aria-pressed="true"],
+.snap-node[aria-pressed="true"] {
+  border-color: var(--wop-focus);
+  background: var(--wop-surface-2);
+}
+.snap-node {
+  background: none;
+  border: 1px solid transparent;
+  text-align: left;
+  padding: 2px 6px;
+}
+.snap-node.kind-project,
+.snap-node.kind-folder {
+  font-weight: 600;
+}
+.restore-mode {
+  margin: 10px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: flex-start;
+}

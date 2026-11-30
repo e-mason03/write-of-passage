@@ -11,6 +11,7 @@ import { ipc, type LibraryInfo, type UnsavedMirror } from "../lib/ipc";
 import { createActions } from "../library/actions";
 import { defaultFolder, findNode, folderCount } from "../library/tree";
 import type { FolderCount } from "../lib/ipc";
+import { BackupBadge } from "../backup/BackupBadge";
 import { HistoryPanel } from "../panels/history/HistoryPanel";
 import { ProjectsPanel } from "../panels/projects/ProjectsPanel";
 import { useSettings } from "../settings/context";
@@ -408,7 +409,7 @@ function ShellInner({
               {notice.text}
             </span>
           )}
-          <span className="muted">Backups not set up</span>
+          <BackupBadge />
           <button
             onClick={() => ws.getState().set({ shortcutsOpen: true })}
             title="Keyboard shortcuts (Ctrl+/)"

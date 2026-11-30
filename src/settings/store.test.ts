@@ -6,6 +6,13 @@ import { testSettings } from "../test/settings";
 const base: Settings = testSettings;
 
 describe("settings store", () => {
+  it("takes settings another command already saved", () => {
+    const store = createSettingsStore({} as Ipc, base);
+    const next = { ...base, backup: { ...base.backup, location: "/m" } };
+    store.getState().replace(next);
+    expect(store.getState().settings.backup.location).toBe("/m");
+  });
+
   it("applies the backend's result after an update", async () => {
     const ipc = {
       settingsUpdate: async () => ({

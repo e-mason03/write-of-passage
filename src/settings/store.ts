@@ -11,6 +11,8 @@ export interface SettingsState {
   settings: Settings;
   error: AppError | null;
   update: (patch: SettingsPatch) => Promise<void>;
+  /** Settings a command returned after saving them itself. */
+  replace: (settings: Settings) => void;
 }
 
 export function createSettingsStore(ipc: Ipc, initial: Settings) {
@@ -24,6 +26,7 @@ export function createSettingsStore(ipc: Ipc, initial: Settings) {
         set({ error: toAppError(e) });
       }
     },
+    replace: (settings) => set({ settings, error: null }),
   }));
 }
 
