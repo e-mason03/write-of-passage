@@ -16,6 +16,8 @@ export default defineConfig(() => ({
     hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
     watch: { ignored: ["**/src-tauri/**"] },
   },
+  // A desktop app loads its bundle from disk, so one large chunk is fine.
+  build: { chunkSizeWarningLimit: 1500 },
   test: {
     include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
   },

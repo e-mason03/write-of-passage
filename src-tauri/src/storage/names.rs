@@ -25,13 +25,19 @@ pub fn sanitize(name: &str) -> Option<String> {
 
 /// `base + ext` in `dir`, or `base (2) + ext`, `base (3) + ext`, … if that's taken.
 pub fn unique_name(dir: &Path, base: &str, ext: &str) -> String {
+    unique_name_except(dir, base, ext, None)
+}
+
+/// Like `unique_name`, but the entry named `except` counts as free (the item being renamed).
+pub fn unique_name_except(dir: &Path, base: &str, ext: &str, except: Option<&str>) -> String {
+    let free = |name: &str| Some(name) == except || !dir.join(name).exists();
     let first = format!("{base}{ext}");
-    if !dir.join(&first).exists() {
+    if free(&first) {
         return first;
     }
     (2..)
         .map(|n| format!("{base} ({n}){ext}"))
-        .find(|name| !dir.join(name).exists())
+        .find(|name| free(name))
         .expect("some suffix is free")
 }
 
@@ -80,5 +86,14 @@ mod tests {
         std::fs::write(dir.path().join("Essay.md"), "").unwrap();
         std::fs::write(dir.path().join("Essay (2).md"), "").unwrap();
         assert_eq!(unique_name(dir.path(), "Essay", ".md"), "Essay (3).md");
+    }
+
+    #[test]
+    fn the_item_being_renamed_doesnt_count_as_taken() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Essay.md"), "").unwrap();
+        std::fs::write(dir.path().join("Essay (2).md"), "").unwrap();
+        let name = unique_name_except(dir.path(), "Essay", ".md", Some("Essay (2).md"));
+        assert_eq!(name, "Essay (2).md");
     }
 }

@@ -52,6 +52,10 @@ pub struct TreeNode {
     pub name: String,
     /// For a project or folder, the sum over its subtree.
     pub word_count: u32,
+    /// Last modified, in ms since the epoch. For a project or folder, the latest in its subtree.
+    pub modified: i64,
+    /// For a project or folder: the document whose count stands for it, if one was chosen.
+    pub count_doc: Option<String>,
     pub children: Vec<TreeNode>,
 }
 
@@ -83,17 +87,17 @@ pub struct NewDocDefaults {
     pub size: u32,
 }
 
-struct State {
-    index: Index,
+pub(super) struct State {
+    pub(super) index: Index,
     /// Hashes of files the app wrote, by path, so the watcher doesn't report them.
-    own_writes: HashMap<String, String>,
+    pub(super) own_writes: HashMap<String, String>,
 }
 
 pub struct Library {
-    root: PathBuf,
+    pub(super) root: PathBuf,
     device_id: String,
     state: Mutex<State>,
-    events: EventSink,
+    pub(super) events: EventSink,
     fresh: Fresh,
 }
 
@@ -137,7 +141,7 @@ impl Library {
         self.fresh
     }
 
-    fn lock(&self) -> AppResult<MutexGuard<'_, State>> {
+    pub(super) fn lock(&self) -> AppResult<MutexGuard<'_, State>> {
         self.state
             .lock()
             .map_err(|_| AppError::new(ErrorCode::Internal, "Internal state is unavailable."))
@@ -173,7 +177,7 @@ impl Library {
         })
     }
 
-    fn scan_into(&self, st: &mut State, reuse: bool) -> AppResult<Vec<LibraryEvent>> {
+    pub(super) fn scan_into(&self, st: &mut State, reuse: bool) -> AppResult<Vec<LibraryEvent>> {
         let before = st.index.nodes()?;
         // Files the scan rewrote to add an id are indexed with their new hash, so
         // the rescan their write triggers finds nothing new.
@@ -229,7 +233,25 @@ impl Library {
 
     pub fn tree(&self) -> AppResult<Vec<TreeNode>> {
         let rows = self.lock()?.index.nodes()?;
-        Ok(build_tree(&rows))
+        let mut tree = build_tree(&rows);
+        let paths: HashMap<&str, &str> = rows
+            .iter()
+            .filter(|r| r.kind != Kind::Document)
+            .map(|r| (r.id.as_str(), r.rel_path.as_str()))
+            .collect();
+        fn fill(nodes: &mut [TreeNode], root: &Path, paths: &HashMap<&str, &str>) {
+            for n in nodes {
+                if n.kind == Kind::Document {
+                    continue;
+                }
+                if let Some(rel) = paths.get(n.id.as_str()) {
+                    n.count_doc = super::tree::count_doc(&root.join(rel), n.kind);
+                }
+                fill(&mut n.children, root, paths);
+            }
+        }
+        fill(&mut tree, &self.root, &paths);
+        Ok(tree)
     }
 
     pub fn search(&self, query: &str, limit: u32) -> AppResult<Vec<SearchHit>> {
@@ -476,11 +498,15 @@ pub fn build_tree(rows: &[NodeRow]) -> Vec<TreeNode> {
             Kind::Document => n.word_count.unwrap_or(0),
             _ => children.iter().map(|c| c.word_count).sum(),
         };
+        let own = n.mtime_ns / 1_000_000;
+        let modified = children.iter().map(|c| c.modified).fold(own, i64::max);
         TreeNode {
             id: n.id.clone(),
             kind: n.kind,
             name: n.name.clone(),
             word_count,
+            modified,
+            count_doc: None,
             children,
         }
     }
@@ -495,7 +521,7 @@ pub fn build_tree(rows: &[NodeRow]) -> Vec<TreeNode> {
         .unwrap_or_default()
 }
 
-fn find(nodes: &[TreeNode], id: &str) -> Option<TreeNode> {
+pub(super) fn find(nodes: &[TreeNode], id: &str) -> Option<TreeNode> {
     nodes.iter().find_map(|n| {
         if n.id == id {
             Some(n.clone())

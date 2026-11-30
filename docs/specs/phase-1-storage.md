@@ -231,7 +231,7 @@ The parser is built on `pulldown-cmark` with `ENABLE_FOOTNOTES` and `ENABLE_TASK
    - **A list can't be written straight after another list of the same kind,** because they'd merge. The parser has already merged them (§5.1 step 7), and the editor merges them too (Phase 2).
    - **A nested numbered list that doesn't start at 1** is written after a blank line, because CommonMark only lets a list starting at 1 interrupt the item's text. That makes the list loose in the file, which reads back the same.
 7. **Empty paragraphs** can't be represented in Markdown and are dropped. Runs of blank lines are reduced to one. **Leading and trailing whitespace** in a paragraph, heading, list item, footnote or attribution is trimmed, because CommonMark ignores it anyway, and so are spaces next to a hard break. Hard breaks in headings become spaces, and line breaks inside text become spaces. Together with the list normalizations in §4.5 and the simplifications in rules 1 and 8, these are the only intended normalizations, and they're documented in the user guide.
-8. **Raw text that runs to the end of the document** (an unclosed code fence or HTML comment) would swallow whatever is written after it. An unclosed fence gets its closing fence when anything follows it, and footnote definitions are written before a last raw block that still runs to the end. A body with no front matter that would itself read as front matter (`---` … `---` at the top) gets an empty front matter block. CRLF line endings and a byte-order mark are removed.
+8. **Raw text that runs to the end of the document** (an unclosed code fence or HTML comment) would swallow whatever is written after it. An unclosed fence gets its closing fence when anything follows it, and footnote definitions are written before a last raw block that still runs to the end. Raw text next to another block that would be read back as part of it (indented text after a list, say, or a list after a raw list of the same kind) gets an empty `<!-- -->` comment between them. A body with no front matter that would itself read as front matter (`---` … `---` at the top) gets an empty front matter block. CRLF line endings and a byte-order mark are removed.
 
 ### 5.3 Round-trip guarantees (the tests enforce these)
 
@@ -353,7 +353,7 @@ Without `doc_rowid`, replacing a document's text needs `DELETE FROM doc_text WHE
 | `doc_load` | `id` | `{ meta, ast, hash, word_count }` | `ast` is a `DocBody`; `hash` is the content hash at load time |
 | `doc_save` | `id, meta, ast, base_hash, dirty` | `{ hash, word_count, written: bool }` | See below. From the frontend the arguments are camelCase (`baseHash`), as Tauri expects |
 | `doc_create` | `parent_id, title` | `TreeNode` | Writes a new file with an id and defaults |
-| `search` | `query, limit` | `{ id, title, snippet }[]` | FTS5 `MATCH`, using `snippet()` |
+| `search` | `query, limit` | `{ id, title, project_id, snippet }[]` | FTS5 `MATCH`, using `snippet()`. Matches are wrapped in U+E000 and U+E001 (from Phase 2) |
 | `index_rebuild` | — | `{ documents, ms }` | |
 
 **What `doc_save` does:**

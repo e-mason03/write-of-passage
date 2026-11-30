@@ -15,6 +15,8 @@ export type ErrorCode =
   | "doc-not-found"
   | "doc-conflict"
   | "name-invalid"
+  | "not-allowed"
+  | "link-invalid"
   | "io"
   | "internal";
 
@@ -26,12 +28,52 @@ export interface AppError {
 
 export type FontId = "literata" | "source-serif-4" | "inter" | "jetbrains-mono";
 
+/** One heading level's style (Phase 2 spec §3). */
+export interface HeaderPreset {
+  font: FontId | "inherit";
+  size_em: number;
+  weight: 400 | 600 | 700;
+  italic: boolean;
+  case: "normal" | "uppercase" | "small-caps";
+  space_before_em: number;
+  space_after_em: number;
+  numbered: boolean;
+}
+
+export interface HeaderPresets {
+  h1: HeaderPreset;
+  h2: HeaderPreset;
+  h3: HeaderPreset;
+}
+
+export type TreeSort = "manual" | "name" | "modified";
+
+/** What the status bar counts for a selected project or folder. */
+export type FolderCount = "sum" | "largest" | "smallest" | "chosen";
+
+export interface TreeState {
+  expanded: string[];
+  sort: TreeSort;
+}
+
+export interface EditorSettings {
+  default_font: FontId;
+  default_size: number;
+  zoom: number;
+  words_per_page: number;
+  autolink: boolean;
+  smart_quotes: boolean;
+  focus_dim: boolean;
+  typewriter: boolean;
+  header_presets: HeaderPresets;
+}
+
 export interface Settings {
   schema_version: number;
   device_id: string;
   library_path: string | null;
   theme: { palette: number; variant: VariantChoice };
-  editor: { default_font: FontId; default_size: number; zoom: number };
+  editor: EditorSettings;
   recent_documents: string[];
   layout: {
     left_width: number;
@@ -39,10 +81,17 @@ export interface Settings {
     left_collapsed: boolean;
     right_collapsed: boolean;
   };
+  /** By library id. */
+  tree_state: Record<string, TreeState>;
+  view: { show_word_counts: boolean; folder_count: FolderCount };
 }
 
 export type DeepPartial<T> = {
-  [K in keyof T]?: T[K] extends object ? DeepPartial<T[K]> : T[K];
+  [K in keyof T]?: T[K] extends unknown[]
+    ? T[K]
+    : T[K] extends object
+      ? DeepPartial<T[K]>
+      : T[K];
 };
 export type SettingsPatch = DeepPartial<
   Omit<Settings, "device_id" | "schema_version">
@@ -77,7 +126,35 @@ export interface TreeNode {
   name: string;
   /** For a project or folder, the sum over its subtree. */
   word_count: number;
+  /** ms since the epoch; for a project or folder, the latest in its subtree. */
+  modified: number;
+  /** For a project or folder: the document chosen to stand for its word count. */
+  count_doc?: string | null;
   children: TreeNode[];
+}
+
+export interface Renamed {
+  node: TreeNode;
+  /** A renamed document's new content hash. */
+  hash: string | null;
+}
+
+export interface TrashItem {
+  id: string;
+  kind: NodeKind;
+  name: string;
+  trashed_at: string;
+}
+
+/** A copy of editor content that couldn't be saved (Phase 2 §2.6). */
+export interface UnsavedMirror {
+  id: string;
+  library_id: string;
+  title: string;
+  meta: Meta;
+  ast: DocBody;
+  base_hash: string;
+  saved_at: string;
 }
 
 export interface DocLoad {
@@ -97,9 +174,13 @@ export interface DocSaved {
 export interface SearchHit {
   id: string;
   title: string;
-  /** Matches are wrapped in [ and ]. */
+  project_id: string;
+  /** Matches are wrapped in MATCH_START and MATCH_END. */
   snippet: string;
 }
+
+export const MATCH_START = "\u{E000}";
+export const MATCH_END = "\u{E001}";
 
 export interface Rebuilt {
   documents: number;
@@ -175,6 +256,34 @@ export function createIpc(call: Invoke) {
     search: (query: string, limit = 50) =>
       send<SearchHit[]>("search", { query, limit }),
     indexRebuild: () => send<Rebuilt>("index_rebuild"),
+    docMarkdown: (meta: Meta, ast: DocBody) =>
+      send<string>("doc_markdown", { meta, ast }),
+    rawToParagraphs: (text: string) =>
+      send<string[]>("raw_to_paragraphs", { text }),
+    nodeCreate: (parentId: string | null, kind: NodeKind, name: string) =>
+      send<TreeNode>("node_create", { parentId, kind, name }),
+    nodeRename: (id: string, name: string) =>
+      send<Renamed>("node_rename", { id, name }),
+    nodeMove: (id: string, newParentId: string, index: number) =>
+      send<void>("node_move", { id, newParentId, index }),
+    nodeDuplicate: (id: string) => send<TreeNode>("node_duplicate", { id }),
+    nodeTrash: (id: string) => send<void>("node_trash", { id }),
+    nodeReveal: (id: string) => send<void>("node_reveal", { id }),
+    nodeSetCountDoc: (containerId: string, docId: string | null) =>
+      send<void>("node_set_count_doc", { containerId, docId }),
+    trashList: () => send<TrashItem[]>("trash_list"),
+    trashRestore: (id: string) => send<TreeNode>("trash_restore", { id }),
+    trashDelete: (id: string) => send<void>("trash_delete", { id }),
+    trashEmpty: () => send<number>("trash_empty"),
+    projectPresetsGet: (projectId: string) =>
+      send<HeaderPresets | null>("project_presets_get", { projectId }),
+    projectPresetsSet: (projectId: string, presets: HeaderPresets | null) =>
+      send<void>("project_presets_set", { projectId, presets }),
+    linkOpen: (url: string) => send<void>("link_open", { url }),
+    unsavedWrite: (id: string, content: unknown) =>
+      send<void>("unsaved_write", { id, content }),
+    unsavedList: () => send<UnsavedMirror[]>("unsaved_list"),
+    unsavedDiscard: (id: string) => send<void>("unsaved_discard", { id }),
     logFrontend: (level: "error" | "warn" | "info", message: string) =>
       send<void>("log_frontend", { level, message }),
   };

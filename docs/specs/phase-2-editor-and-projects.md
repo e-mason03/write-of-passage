@@ -68,7 +68,7 @@ Only these extensions are registered. Anything not registered can't be pasted or
 | Bold / Italic | Ctrl+B / Ctrl+I |
 | Paragraph / H1 / H2 / H3 | Ctrl+Alt+0 / 1 / 2 / 3 |
 | Quote | Ctrl+Shift+Q (inside a quote, Enter on an empty line leaves it; Ctrl+Shift+A adds an attribution) |
-| Size smaller / larger | Ctrl+[ / Ctrl+] (steps through S, N, L, XL) |
+| Size smaller / larger | Ctrl+[ / Ctrl+] (steps through S, N, L, XL; with nothing selected, sets the size of what's typed next) |
 | Add or edit link | Ctrl+K |
 | Open link under cursor | Ctrl+Enter, or Ctrl+click |
 | Bulleted / numbered list | Ctrl+Shift+8 / Ctrl+Shift+7 (also typing `- ` or `1. ` at the start of a paragraph) |
@@ -131,6 +131,9 @@ Only these extensions are registered. Anything not registered can't be pasted or
 
 The status bar shows: words · characters · pages · save state.
 
+- **A selected project or folder:** while a project or folder has focus in the tree, the status bar shows its words and pages instead, until the editor is used again. `view.folder_count` decides what counts: the sum of its documents (the default), its largest or smallest document, or a document chosen for it (stored as `count_doc` in its `.folder.json` or `.project.json`; the sum when none is chosen).
+- **Shortcuts:** a Shortcuts button in the status bar, and Ctrl+/, list every keyboard shortcut.
+
 - **Pages** = words ÷ `words_per_page`. A new setting, `editor.words_per_page`, defaults to 250 and is shown to one decimal place. Page goals (Phase 4) use the same setting.
 - **Words** are counted live with the shared rule from Phase 1 §8, recomputed 300 ms after typing stops. When a selection exists, the bar shows "123 of 4,560 words".
 - **Save state** is one of: "Saved", "Saving…", "Unsaved changes" or "Couldn't save — retrying". Clicking the last one shows the error.
@@ -192,12 +195,17 @@ Each operation is a backend command that updates the files first, then the index
 |---|---|---|
 | New project / folder / document | `node_create(parent_id, kind, name)` | Placed last in the parent's `order` |
 | Rename | `node_rename(id, name)` | Phase 1 §7.2 rules; the document `title` is updated |
-| Move / reorder (drag-and-drop) | `node_move(id, new_parent_id, index)` | Rename on disk plus updates to the old and new `order`. A project can't be dropped inside another node, and nothing can be dropped into its own subtree. |
+| Move / reorder (drag-and-drop) | `node_move(id, new_parent_id, index)` | Rename on disk plus updates to the old and new `order`. A project dropped into a folder becomes a folder (its heading styles go, since only projects have them), and a folder moved to the top level (`new_parent_id` empty) becomes a project. Ids stay the same either way. Nothing can be dropped into its own subtree, and only documents go in Unsorted. |
 | Duplicate | `node_duplicate(id)` | Deep copy with **new ids** throughout, named "Name (copy)". Doesn't count as written words (Phase 4). |
 | Delete | `node_trash(id)` | Moves to Trash (§4.3) |
 | Reveal in file manager | `node_reveal(id)` | `tauri-plugin-opener`'s reveal-in-dir; falls back to `xdg-open` on the parent folder |
 
 - **Undo:** the last tree operation can be undone with Ctrl+Z while the tree has focus. The undo stack keeps up to 20 operations for the session.
+- **Context menu:** New document, New folder, Rename, Duplicate, Move to…, Count this for “Folder” (documents, §2.5), Reveal in file manager, Heading styles… (projects) and Delete. "Move to…" lists the folders a node can go to, plus the top level for folders, so moving works without a mouse.
+- **Restoring by drag:** a Trash entry dragged into the tree is restored where it's dropped. Ctrl+Z puts it back in Trash.
+- **New documents without the panel:** with the Projects panel hidden (or in focus mode), Ctrl+N makes "Untitled" in the selected or open document's folder and opens it.
+- **Keyboard:** Enter opens a document and moves into the editor (a click opens it and keeps the focus in the tree), F2 renames, Delete moves to Trash, Ctrl+D duplicates, Alt+Up and Alt+Down reorder (Manual sort only), and Shift+F10 or the Menu key opens the context menu.
+- **Other commands added in this phase:** `trash_list`, `trash_restore`, `trash_delete`, `trash_empty`, `project_presets_get` and `project_presets_set`, `link_open` (checks the scheme again, then uses the opener), `doc_markdown` (canonical Markdown for the Compare view), `raw_to_paragraphs` ("Convert to paragraph"), and `unsaved_write`, `unsaved_list` and `unsaved_discard` (the mirror in §2.6).
 
 ### 4.3 Trash
 

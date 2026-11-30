@@ -1,30 +1,128 @@
 import {
   useEffect,
+  useMemo,
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import type { LibraryInfo } from "../lib/ipc";
+import { EditorPane } from "../editor/EditorPane";
+import { statusText } from "../editor/status";
+import { onEvent } from "../lib/events";
+import { ipc, type LibraryInfo, type UnsavedMirror } from "../lib/ipc";
+import { createActions } from "../library/actions";
+import { defaultFolder, findNode, folderCount } from "../library/tree";
+import type { FolderCount } from "../lib/ipc";
+import { ProjectsPanel } from "../panels/projects/ProjectsPanel";
 import { useSettings } from "../settings/context";
+import type { Variant } from "../theme/tokens";
 import { clampPanel, panelShortcut } from "./layout";
+import { QuickOpen } from "./QuickOpen";
+import { ShortcutsDialog } from "./Shortcuts";
+import { SettingsDialog } from "./SettingsDialog";
+import {
+  WorkspaceContext,
+  createWorkspace,
+  useWorkspace,
+  useWorkspaceApi,
+} from "./workspace";
 
 type Side = "left" | "right";
 
-/** The main window: Projects, editor area, Goals and the status bar (Phase 0 §6). */
+const FOLDER_RULE_TEXT: Record<FolderCount, string> = {
+  sum: "sum",
+  largest: "largest document",
+  smallest: "smallest document",
+  chosen: "chosen document",
+};
+
+/** The main window: Projects, editor area, Goals and the status bar (Phase 0 §6, Phase 2). */
 export function Shell({
   library,
-  onOpenSettings,
+  windowTheme,
 }: {
   library: LibraryInfo;
-  onOpenSettings: () => void;
+  windowTheme: Variant;
 }) {
+  const ws = useMemo(() => createWorkspace(ipc), []);
+  return (
+    <WorkspaceContext.Provider value={ws}>
+      <ShellInner library={library} windowTheme={windowTheme} />
+    </WorkspaceContext.Provider>
+  );
+}
+
+function ShellInner({
+  library,
+  windowTheme,
+}: {
+  library: LibraryInfo;
+  windowTheme: Variant;
+}) {
+  const ws = useWorkspaceApi();
+  const actions = useMemo(() => createActions(ws, ipc), [ws]);
   const layout = useSettings((s) => s.settings.layout);
+  const wordsPerPage = useSettings((s) => s.settings.editor.words_per_page);
   const update = useSettings((s) => s.update);
+  const focusMode = useWorkspace((s) => s.focusMode);
+  const quickOpen = useWorkspace((s) => s.quickOpen);
+  const settings = useWorkspace((s) => s.settings);
+  const notice = useWorkspace((s) => s.notice);
+  const status = useWorkspace((s) => s.status);
+  const tree = useWorkspace((s) => s.tree);
+  const statusFolder = useWorkspace((s) => s.statusFolder);
+  const shortcutsOpen = useWorkspace((s) => s.shortcutsOpen);
+  const folderRule = useSettings((s) => s.settings.view.folder_count);
+  const [recovered, setRecovered] = useState<UnsavedMirror[]>([]);
+  const [showError, setShowError] = useState(false);
   const [drag, setDrag] = useState<{
     side: Side;
     width: number;
     startX: number;
     startWidth: number;
   } | null>(null);
+
+  // The webview's own context menu (Reload, Inspect…) has no place in the app.
+  // Text keeps it, for spelling suggestions.
+  useEffect(() => {
+    const onMenu = (e: MouseEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (!t?.closest?.(".doc, input, textarea")) e.preventDefault();
+    };
+    window.addEventListener("contextmenu", onMenu);
+    return () => window.removeEventListener("contextmenu", onMenu);
+  }, []);
+
+  // The tree, kept in step with the backend.
+  useEffect(() => {
+    void ws.getState().refresh();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const stopChanged = onEvent("library://changed", () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => void ws.getState().refresh(), 50);
+    });
+    const stopPolling = onEvent("library://watch-polling", () =>
+      ws
+        .getState()
+        .notify(
+          "Too many folders to watch, so changes are checked every 5 seconds.",
+          "Raise fs.inotify.max_user_watches to watch them all.",
+        ),
+    );
+    return () => {
+      if (timer) clearTimeout(timer);
+      stopChanged();
+      stopPolling();
+    };
+  }, [ws]);
+
+  // Changes that couldn't be saved last time.
+  useEffect(() => {
+    ipc
+      .unsavedList()
+      .then((all) =>
+        setRecovered(all.filter((m) => m.library_id === library.library_id)),
+      )
+      .catch(() => {});
+  }, [library.library_id]);
 
   const toggle = (side: Side) =>
     update({
@@ -37,18 +135,46 @@ export function Shell({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const side = panelShortcut(e);
-      if (!side) return;
-      e.preventDefault();
-      update({
-        layout:
-          side === "left"
-            ? { left_collapsed: !layout.left_collapsed }
-            : { right_collapsed: !layout.right_collapsed },
-      });
+      if (side) {
+        e.preventDefault();
+        update({
+          layout:
+            side === "left"
+              ? { left_collapsed: !layout.left_collapsed }
+              : { right_collapsed: !layout.right_collapsed },
+        });
+        return;
+      }
+      if (!e.ctrlKey || e.altKey || e.metaKey) return;
+      const key = e.key.toLowerCase();
+      if (e.shiftKey && key === "f") {
+        e.preventDefault();
+        ws.getState().set({ searchOpen: true, focusMode: false });
+        if (layout.left_collapsed)
+          void update({ layout: { left_collapsed: false } });
+      } else if (!e.shiftKey && key === "p") {
+        e.preventDefault();
+        ws.getState().set({ quickOpen: true });
+      } else if (!e.shiftKey && key === "/") {
+        e.preventDefault();
+        ws.getState().set({ shortcutsOpen: !ws.getState().shortcutsOpen });
+      } else if (
+        !e.shiftKey &&
+        key === "n" &&
+        (layout.left_collapsed || ws.getState().focusMode)
+      ) {
+        // With the Projects panel hidden there's no rename box, so the new
+        // document is named "Untitled" and opens straight away.
+        e.preventDefault();
+        const st = ws.getState();
+        void actions
+          .create("document", defaultFolder(st.tree, st.selectedId, st.openId))
+          .then((node) => node && ws.getState().open(node.id));
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [layout, update]);
+  }, [layout, update, ws, actions]);
 
   const width = (side: Side) =>
     drag?.side === side
@@ -95,16 +221,52 @@ export function Shell({
     },
   });
 
+  const text = status ? statusText(status, wordsPerPage) : null;
+  const folder = statusFolder ? findNode(tree, statusFolder) : null;
+  const folderStat = folder ? folderCount(folder, folderRule) : null;
+  const saveError = status?.save.kind === "error" ? status.save.error : null;
+  const first = recovered[0];
+
   return (
-    <div className="shell">
+    <div className={`shell${focusMode ? " focus-mode" : ""}`}>
+      {first && !focusMode && (
+        <div className="banner" role="alert">
+          <span>
+            Changes to “{first.title}” from{" "}
+            {new Date(first.saved_at).toLocaleString()} couldn't be saved last
+            time.
+          </span>
+          <button
+            className="primary"
+            onClick={() => {
+              ws.getState().set({ restore: first });
+              setRecovered(recovered.slice(1));
+            }}
+          >
+            Restore
+          </button>
+          <button
+            onClick={() => {
+              void ipc.unsavedDiscard(first.id);
+              setRecovered(recovered.slice(1));
+            }}
+          >
+            Discard
+          </button>
+        </div>
+      )}
       <div className="columns">
-        {layout.left_collapsed ? (
+        {focusMode ? null : layout.left_collapsed ? (
           <button
             className="collapsed-tab"
             onClick={() => toggle("left")}
             aria-label="Show Projects panel"
+            title="Show (Ctrl+\)"
           >
             Projects
+            <span className="arrow" aria-hidden="true">
+              ›
+            </span>
           </button>
         ) : (
           <>
@@ -123,24 +285,26 @@ export function Shell({
                   ‹
                 </button>
               </header>
-              <p className="placeholder muted">
-                Your projects will appear here.
-              </p>
+              <ProjectsPanel libraryId={library.library_id} actions={actions} />
             </aside>
             <div {...resizer("left")} />
           </>
         )}
 
         <main className="editor-area">
-          <p className="muted">No document open.</p>
+          <EditorPane libraryId={library.library_id} />
         </main>
 
-        {layout.right_collapsed ? (
+        {focusMode ? null : layout.right_collapsed ? (
           <button
             className="collapsed-tab"
             onClick={() => toggle("right")}
             aria-label="Show Goals panel"
+            title="Show (Ctrl+Shift+\)"
           >
+            <span className="arrow" aria-hidden="true">
+              ‹
+            </span>
             Goals
           </button>
         ) : (
@@ -169,12 +333,105 @@ export function Shell({
         )}
       </div>
 
-      <footer className="statusbar">
-        <span title={library.path}>{library.name}</span>
-        <span className="spacer" />
-        <span className="muted">Backups not set up</span>
-        <button onClick={onOpenSettings}>Settings</button>
-      </footer>
+      {!focusMode && (
+        <footer className="statusbar">
+          <span title={library.path}>{library.name}</span>
+          {folder && folderStat ? (
+            <span className="counts" aria-label="Folder statistics">
+              <span>{folder.name}</span> ·{" "}
+              <span>
+                {folderStat.words.toLocaleString("en")} word
+                {folderStat.words === 1 ? "" : "s"}
+              </span>{" "}
+              ·{" "}
+              <span>
+                {(folderStat.words / Math.max(1, wordsPerPage)).toFixed(1)}{" "}
+                pages
+              </span>{" "}
+              ·{" "}
+              <span>
+                {folderStat.chosen
+                  ? `${FOLDER_RULE_TEXT[folderRule]}: “${folderStat.chosen}”`
+                  : `${folderRule === "chosen" ? "no document chosen, so " : ""}sum of ${folderStat.documents} document${folderStat.documents === 1 ? "" : "s"}`}
+              </span>
+            </span>
+          ) : (
+            text && (
+              <span className="counts" aria-label="Document statistics">
+                <span>{text.words}</span> · <span>{text.chars}</span> ·{" "}
+                <span>{text.pages}</span> ·{" "}
+                {saveError ? (
+                  <button
+                    className="link-button"
+                    onClick={() => setShowError(!showError)}
+                    aria-expanded={showError}
+                  >
+                    {text.save}
+                  </button>
+                ) : (
+                  <span className="save-state">{text.save}</span>
+                )}
+              </span>
+            )
+          )}
+          {showError && saveError && (
+            <span className="field-error" role="alert">
+              {saveError.message}
+            </span>
+          )}
+          <span className="spacer" />
+          {notice && (
+            <span className="notice" role="status" title={notice.detail}>
+              {notice.text}
+            </span>
+          )}
+          <span className="muted">Backups not set up</span>
+          <button
+            onClick={() => ws.getState().set({ shortcutsOpen: true })}
+            title="Keyboard shortcuts (Ctrl+/)"
+          >
+            Shortcuts
+          </button>
+          <button
+            onClick={() =>
+              ws
+                .getState()
+                .set({ settings: { tab: "appearance", projectId: null } })
+            }
+          >
+            Settings
+          </button>
+        </footer>
+      )}
+      {focusMode && notice && (
+        <div className="focus-notice" role="status">
+          {notice.text}
+        </div>
+      )}
+      {quickOpen && <QuickOpen />}
+      {shortcutsOpen && (
+        <ShortcutsDialog
+          onClose={() => ws.getState().set({ shortcutsOpen: false })}
+        />
+      )}
+      {settings && (
+        <SettingsDialog
+          windowTheme={windowTheme}
+          tab={settings.tab}
+          projectId={settings.projectId}
+          projectName={
+            settings.projectId
+              ? (findNode(tree, settings.projectId)?.name ?? null)
+              : null
+          }
+          onTab={(t) =>
+            ws
+              .getState()
+              .set({ settings: { tab: t, projectId: settings.projectId } })
+          }
+          onClose={() => ws.getState().set({ settings: null })}
+        />
+      )}
     </div>
   );
 }

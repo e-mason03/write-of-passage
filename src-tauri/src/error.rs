@@ -14,6 +14,9 @@ pub enum ErrorCode {
     DocNotFound,
     DocConflict,
     NameInvalid,
+    /// A tree operation that can't be done, such as moving a folder inside itself.
+    NotAllowed,
+    LinkInvalid,
     Io,
     Internal,
 }
@@ -94,6 +97,14 @@ mod tests {
             serde_json::to_value(&err).unwrap()["detail"],
             json!({"key": "x"})
         );
+    }
+
+    #[test]
+    fn new_codes_are_kebab_case() {
+        let v = serde_json::to_value(AppError::new(ErrorCode::NotAllowed, "x")).unwrap();
+        assert_eq!(v["code"], "not-allowed");
+        let v = serde_json::to_value(AppError::new(ErrorCode::LinkInvalid, "x")).unwrap();
+        assert_eq!(v["code"], "link-invalid");
     }
 
     #[test]

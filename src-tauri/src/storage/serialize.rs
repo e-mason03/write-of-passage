@@ -26,6 +26,14 @@ pub fn serialize_report(doc: &Document) -> (String, bool) {
             parts[i] = close_fence(&parts[i]);
         }
     }
+    // Raw text can be read back as part of the block before it, such as
+    // indented text after a list. An empty comment keeps them apart.
+    for i in (1..parts.len()).rev() {
+        let raw = |b: &Block| matches!(b, Block::Raw { .. });
+        if (raw(&doc.blocks[i]) || raw(&doc.blocks[i - 1])) && absorbs(&parts[i - 1], &parts[i]) {
+            parts.insert(i, SEPARATOR.to_string());
+        }
+    }
     // A final raw block that still runs to the end would swallow the definitions.
     let tail = match (doc.blocks.last(), parts.last()) {
         (Some(Block::Raw { .. }), Some(last)) if has_notes && runs_to_end(last) => parts.pop(),
@@ -67,6 +75,15 @@ pub fn serialize_report(doc: &Document) -> (String, bool) {
 fn runs_to_end(raw: &str) -> bool {
     let (blocks, _) = parse_body(&format!("{raw}\n\nx"));
     !matches!(blocks.last(), Some(Block::Paragraph(p)) if p.inlines == [Inline::plain("x")])
+}
+
+const SEPARATOR: &str = "<!-- -->";
+
+/// True if `prev` reads back differently once `next` follows it.
+fn absorbs(prev: &str, next: &str) -> bool {
+    let alone = parse_body(prev).0;
+    let joined = parse_body(&format!("{prev}\n\n{next}")).0;
+    joined.first() != alone.first()
 }
 
 /// Adds the closing fence to an unclosed fenced code block; other text is unchanged.
@@ -1385,6 +1402,22 @@ mod tests {
             "~~~\ncode\n~~~\n\nafter\n"
         );
         assert_eq!(out(vec![raw("~~~\ncode")]), "~~~\ncode\n");
+    }
+
+    #[test]
+    fn indented_raw_text_after_a_list_stays_out_of_it() {
+        let src = " - a\n\n  \\\n---\n";
+        let md = serialize(&parse(src));
+        assert_eq!(md, "- a\n\n<!-- -->\n\n  \\\n---\n");
+        assert_eq!(serialize(&parse(&md)), md);
+    }
+
+    #[test]
+    fn a_list_after_a_raw_list_stays_editable() {
+        let md = serialize(&parse("- [ ] a\n* b\n"));
+        assert_eq!(md, "- [ ] a\n\n<!-- -->\n\n- b\n");
+        assert!(matches!(parse(&md).blocks.last(), Some(Block::List(_))));
+        assert_eq!(serialize(&parse(&md)), md);
     }
 
     #[test]
