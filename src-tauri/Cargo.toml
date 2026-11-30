@@ -42,6 +42,16 @@ fail = "0.5.1"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 rusqlite_migration = "2.9.0"
 tauri-plugin-opener = "2"
+zstd = "0.14"
+sha2 = "0.11"
+tar = "0.4"
+zeroize = "1"
+libc = "0.2"
+tempfile = "3"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+age = "0.12"
+keyring-core = "1"
+zbus-secret-service-keyring-store = { version = "1", features = ["rt-tokio-crypto-rust"] }
 
 [profile.release]
 codegen-units = 1
@@ -51,6 +61,6 @@ panic = "abort"
 strip = true
 
 [dev-dependencies]
+chrono-tz = "0.10"
 proptest = "1.12.0"
-tempfile = "3.27.0"
 ts-rs = "12.0.1"

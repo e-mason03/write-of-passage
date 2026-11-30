@@ -9,12 +9,13 @@ use std::path::{Path, PathBuf};
 pub const FILE_NAME: &str = "index.sqlite";
 
 fn migrations() -> Migrations<'static> {
-    Migrations::new(vec![M::up(include_str!(
-        "../../migrations/001_initial.sql"
-    ))])
+    Migrations::new(vec![
+        M::up(include_str!("../../migrations/001_initial.sql")),
+        M::up(include_str!("../../migrations/002_history.sql")),
+    ])
 }
 
-const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -82,7 +83,7 @@ pub struct DocText {
 }
 
 pub struct Index {
-    conn: Connection,
+    pub(super) conn: Connection,
 }
 
 /// Why the index was rebuilt from scratch, if it was.

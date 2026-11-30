@@ -170,6 +170,7 @@ impl Library {
         st.index
             .set_meta("built_at", &chrono::Utc::now().to_rfc3339())?;
         drop(st);
+        self.history_sync(chrono::Utc::now())?;
         events.into_iter().for_each(|e| (self.events)(e));
         Ok(Rebuilt {
             documents,
@@ -258,14 +259,14 @@ impl Library {
         Ok(self.lock()?.index.search(query, limit.clamp(1, 200))?)
     }
 
-    fn document(st: &State, id: &str) -> AppResult<NodeRow> {
+    pub(super) fn document(st: &State, id: &str) -> AppResult<NodeRow> {
         st.index
             .node(id)?
             .filter(|n| n.kind == Kind::Document)
             .ok_or_else(not_found)
     }
 
-    fn read(&self, row: &NodeRow) -> AppResult<String> {
+    pub(super) fn read(&self, row: &NodeRow) -> AppResult<String> {
         let bytes = std::fs::read(self.root.join(&row.rel_path)).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 not_found()
@@ -293,6 +294,19 @@ impl Library {
         ast: DocBody,
         base_hash: &str,
         dirty: bool,
+    ) -> AppResult<DocSaved> {
+        self.doc_save_at(id, meta, ast, base_hash, dirty, chrono::Utc::now())
+    }
+
+    /// `doc_save` with the clock injected, for the history triggers.
+    pub fn doc_save_at(
+        &self,
+        id: &str,
+        meta: Meta,
+        ast: DocBody,
+        base_hash: &str,
+        dirty: bool,
+        now: chrono::DateTime<chrono::Utc>,
     ) -> AppResult<DocSaved> {
         let mut st = self.lock()?;
         let row = Self::document(&st, id)?;
@@ -332,8 +346,10 @@ impl Library {
         let out = serialize::serialize(&doc);
         let hash = scan::hash(out.as_bytes());
         let path = self.root.join(&row.rel_path);
+        self.history_before_save(&st, id, &current, now);
         st.own_writes.insert(row.rel_path.clone(), hash.clone());
         safe_write(&path, out.as_bytes())?;
+        self.history_after_save(&st, id, &out, now);
 
         let fs_meta = std::fs::metadata(&path)?;
         let name = doc.meta.title.clone().unwrap_or_else(|| scan::stem(&path));
@@ -444,7 +460,7 @@ impl Library {
     }
 }
 
-fn load(source: &str) -> DocLoad {
+pub(super) fn load(source: &str) -> DocLoad {
     let doc = parse::parse(source);
     let word_count = wordcount::count_document(&doc).words;
     DocLoad {

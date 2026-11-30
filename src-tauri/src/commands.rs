@@ -3,9 +3,11 @@ use crate::library::{self, FolderState, LibraryInfo};
 use crate::logging;
 use crate::settings::{HeaderPresets, Settings, SettingsStore, SettingsWarning};
 use crate::storage::ast::{DocBody, Document, Meta};
+use crate::storage::history;
 use crate::storage::index::{Fresh, Kind, SearchHit};
 use crate::storage::service::{DocLoad, DocSaved, Library, NewDocDefaults, Rebuilt, TreeNode};
 use crate::storage::tree::{Renamed, TRASH_MAX_AGE, TrashItem};
+use crate::storage::versions::{Listed, Version};
 use crate::storage::watcher::{self, LibraryWatcher};
 use crate::unsaved;
 use serde::Serialize;
@@ -70,7 +72,9 @@ fn start_library(app: &AppHandle, state: &AppState, root: &Path) -> AppResult<()
     let weak = Arc::downgrade(&lib);
     std::thread::spawn(move || {
         let result = match lib.fresh() {
-            Fresh::Existing => lib.refresh(),
+            Fresh::Existing => lib
+                .refresh()
+                .and_then(|()| lib.history_sync(chrono::Utc::now()).map(drop)),
             _ => lib
                 .rebuild()
                 .map(|r| tracing::info!(documents = r.documents, ms = r.ms, "index rebuilt")),
@@ -302,6 +306,50 @@ pub fn project_presets_set(
     presets: Option<HeaderPresets>,
 ) -> AppResult<()> {
     library(&state)?.set_project_presets(&project_id, presets)
+}
+
+#[tauri::command]
+pub fn history_list(state: State<AppState>, doc_id: String) -> AppResult<Vec<Listed>> {
+    library(&state)?.history_listed(&doc_id)
+}
+
+#[tauri::command]
+pub fn history_version(
+    state: State<AppState>,
+    doc_id: String,
+    taken_at: String,
+) -> AppResult<Version> {
+    library(&state)?.history_version(&doc_id, &taken_at)
+}
+
+/// Takes a snapshot of the file, or of `meta` and `ast` when the editor's
+/// version is the one about to be lost.
+#[tauri::command]
+pub fn history_take(
+    state: State<AppState>,
+    doc_id: String,
+    reason: history::Reason,
+    name: Option<String>,
+    meta: Option<Meta>,
+    ast: Option<DocBody>,
+) -> AppResult<Option<history::Entry>> {
+    let content = meta.zip(ast);
+    library(&state)?.history_take(&doc_id, reason, name, content, chrono::Utc::now())
+}
+
+#[tauri::command]
+pub fn history_restore_as_new(
+    state: State<AppState>,
+    doc_id: String,
+    taken_at: String,
+) -> AppResult<TreeNode> {
+    library(&state)?.history_restore_as_new(&doc_id, &taken_at)
+}
+
+/// Plain text of editor content, for the history panel's word diff.
+#[tauri::command]
+pub fn doc_plain_text(meta: Meta, ast: DocBody) -> String {
+    crate::storage::versions::plain_text(meta, ast)
 }
 
 /// End-to-end tests set this to a file that records what would have been opened.

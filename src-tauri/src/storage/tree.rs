@@ -57,6 +57,15 @@ pub struct Renamed {
     pub hash: Option<String>,
 }
 
+/// Where `doc_insert` puts a new document.
+#[derive(Debug, Clone, Copy)]
+pub enum Place<'a> {
+    /// Just after this node, in its parent; Unsorted if it's gone.
+    After(&'a str),
+    /// Last in this project or folder (or Unsorted).
+    In(&'a str),
+}
+
 fn invalid_name() -> AppError {
     AppError::new(
         ErrorCode::NameInvalid,
@@ -524,6 +533,53 @@ impl Library {
         self.node_in_tree(&new_id)
     }
 
+    /// Writes a new document from `markdown`, titled `title`. It keeps `id` if
+    /// one is given and no node has it yet; otherwise it gets a new id.
+    pub fn doc_insert(
+        &self,
+        place: Place<'_>,
+        title: &str,
+        markdown: &str,
+        id: Option<&str>,
+    ) -> AppResult<TreeNode> {
+        let new_id = self.mutate(|lib, st| {
+            let (parent, after) = match place {
+                Place::After(near) => match st.index.node(near)?.filter(|n| n.trashed_at.is_none())
+                {
+                    Some(row) => {
+                        let pid = row.parent_id.clone().unwrap_or_else(|| UNSORTED_ID.into());
+                        (
+                            lib.container(st, &pid).ok().flatten(),
+                            Some(near.to_string()),
+                        )
+                    }
+                    None => (None, None),
+                },
+                Place::In(pid) => (lib.container(st, pid).ok().flatten(), None),
+            };
+            let taken = |i: &str| st.index.node(i).map(|n| n.is_some());
+            let new_id = match id {
+                Some(i) if scan::valid_id(i) && !taken(i)? => i.to_string(),
+                _ => Uuid::new_v4().to_string(),
+            };
+            let (base, ext) = base_for(Kind::Document, title)?;
+            let dir = lib.dir_of(parent.as_ref());
+            let dest = dir.join(names::unique_name(&dir, &base, ext));
+            let out = frontmatter::set_title(&frontmatter::set_id(markdown, &new_id), title);
+            safe_write(&dest, out.as_bytes())?;
+            if let Some(p) = &parent {
+                let mut order = lib.child_ids(st, &p.id)?;
+                let at = after
+                    .and_then(|a| order.iter().position(|c| *c == a))
+                    .map_or(order.len(), |i| i + 1);
+                order.insert(at, new_id.clone());
+                lib.write_order(p, &order)?;
+            }
+            Ok(new_id)
+        })?;
+        self.node_in_tree(&new_id)
+    }
+
     /// Moves a node to `.wop/trash/<timestamp>__<id>/` (spec §4.3).
     pub fn node_trash(&self, id: &str, now: DateTime<Utc>) -> AppResult<()> {
         if id == UNSORTED_ID {
@@ -686,18 +742,35 @@ impl Library {
 
     /// Deletes one trash entry for good.
     pub fn trash_delete(&self, id: &str) -> AppResult<()> {
-        self.mutate(|lib, _| {
+        self.mutate(|lib, st| {
             let (entry, _) = lib.trash_entry(id)?;
-            Ok(fs::remove_dir_all(entry)?)
+            lib.remove_entry(st, &entry)
         })
+    }
+
+    /// Deletes a trash entry and the version history of the documents in it
+    /// (Phase 3 §2.3), unless a live document has the same id.
+    fn remove_entry(&self, st: &State, entry: &Path) -> AppResult<()> {
+        let ids = super::history::doc_ids_under(entry);
+        fs::remove_dir_all(entry)?;
+        for id in ids {
+            let live = st.index.node(&id)?.is_some_and(|n| n.trashed_at.is_none());
+            if !live {
+                super::history::remove_doc(&self.root, &id)?;
+                st.index
+                    .conn
+                    .execute("DELETE FROM history WHERE doc_id = ?1", [&id])?;
+            }
+        }
+        Ok(())
     }
 
     /// Deletes everything in the Trash. Returns how many entries went.
     pub fn trash_empty(&self) -> AppResult<usize> {
-        self.mutate(|lib, _| {
+        self.mutate(|lib, st| {
             let entries = lib.trash_entries();
             for (entry, _) in &entries {
-                fs::remove_dir_all(entry)?;
+                lib.remove_entry(st, entry)?;
             }
             Ok(entries.len())
         })
@@ -718,9 +791,9 @@ impl Library {
         if old.is_empty() {
             return Ok(0);
         }
-        self.mutate(|_, _| {
+        self.mutate(|lib, st| {
             for entry in &old {
-                fs::remove_dir_all(entry)?;
+                lib.remove_entry(st, entry)?;
             }
             Ok(old.len())
         })

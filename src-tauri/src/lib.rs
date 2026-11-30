@@ -63,6 +63,11 @@ pub fn run() {
             commands::unsaved_discard,
             commands::search,
             commands::index_rebuild,
+            commands::history_list,
+            commands::history_version,
+            commands::history_take,
+            commands::history_restore_as_new,
+            commands::doc_plain_text,
             commands::log_frontend,
         ])
         .run(tauri::generate_context!())
