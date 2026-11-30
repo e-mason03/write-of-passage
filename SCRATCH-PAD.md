@@ -114,7 +114,7 @@ None of these block Phase 0. Each one needs checking against current documentati
 - Whether the window theme follows the KDE and X11 dark-mode settings. Upstream only tested GNOME with Wayland. Covered by step 4 of the Phase 0 §9 manual test, which was carried over to Phase 2's run because Phase 0 was only tested on GNOME. GNOME 50 has no X11 session, so on Ubuntu 26.04 only KDE can answer the X11 half.
 
 **Phase 1**
-- A `Raw` list followed by a supported list of the same kind can merge into one list on the next read (for example a task list then a bulleted list, which another tool wrote with different markers). Nothing is lost, since the merged list is kept as raw text, but the supported list stops being editable. The same goes for an indented code block after a list. The property-test generators avoid these cases. An HTML comment between them would keep them apart if it turns out to matter.
+- Raw text could be read back as part of the block before it: a supported list after a `Raw` list of the same kind (for example a task list then a bulleted list, which another tool wrote with different markers), or indented raw text after a list. Lists are written with their marker at the left edge, so text that sat outside the list in the original file can land inside it. CI's property test found the second case (`" - a\n\n  \\\n---\n"`). When a raw block is next to another block, the serializer now checks whether the pair reads back as written, and puts an empty `<!-- -->` comment between them if it doesn't.
 - The weekly 1,000,000-case property run and the 10-minute fuzz job haven't run yet (they need CI on a schedule, and fuzzing needs nightly Rust).
 
 **Phase 2**
