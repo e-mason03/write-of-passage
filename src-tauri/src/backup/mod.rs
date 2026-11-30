@@ -3,6 +3,7 @@
 pub mod encrypted;
 pub mod files;
 pub mod manifest;
+pub mod restore;
 pub mod rotation;
 pub mod run;
 pub mod snapshot;

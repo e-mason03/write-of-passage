@@ -7,6 +7,7 @@ pub mod index;
 pub mod names;
 pub mod parse;
 pub mod raw_text;
+pub mod restore;
 pub mod safe_write;
 pub mod scan;
 pub mod serialize;

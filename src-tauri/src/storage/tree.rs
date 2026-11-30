@@ -97,13 +97,13 @@ fn kind_from(name: &str) -> Kind {
     }
 }
 
-fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+pub(super) fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     let mut bytes = serde_json::to_vec_pretty(value).expect("json always serializes");
     bytes.push(b'\n');
     safe_write(path, &bytes)
 }
 
-fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> io::Result<T> {
+pub(super) fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> io::Result<T> {
     serde_json::from_slice(&fs::read(path)?).map_err(io::Error::other)
 }
 
@@ -129,36 +129,50 @@ fn hidden(name: &str) -> bool {
 /// Copies a folder, giving every document and folder inside a new id and
 /// rewriting the copied `order` lists to match.
 fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
+    copy_tree_keeping(src, dst, |_| false).map(drop)
+}
+
+/// Copies a folder. Ids for which `keep` is true stay; the rest are replaced,
+/// and `order` lists follow. Returns old id → new id for the replaced ones.
+pub fn copy_tree_keeping(
+    src: &Path,
+    dst: &Path,
+    keep: impl Fn(&str) -> bool,
+) -> io::Result<HashMap<String, String>> {
     let mut ids = HashMap::new();
     let mut jsons = Vec::new();
-    copy_dir(src, dst, &mut ids, &mut jsons)?;
+    copy_dir(src, dst, &keep, &mut ids, &mut jsons)?;
     for path in &jsons {
         let mut value: serde_json::Value = read_json(path)?;
-        let new_id = Uuid::new_v4().to_string();
-        if let Some(old) = value.get("id").and_then(|v| v.as_str()) {
-            ids.insert(old.to_string(), new_id.clone());
+        if let Some(old) = value.get("id").and_then(|v| v.as_str()).map(str::to_string)
+            && !keep(&old)
+        {
+            let new_id = Uuid::new_v4().to_string();
+            ids.insert(old, new_id.clone());
+            value["id"] = new_id.into();
+            write_json(path, &value)?;
         }
-        value["id"] = new_id.into();
-        write_json(path, &value)?;
     }
     for path in &jsons {
         let mut value: serde_json::Value = read_json(path)?;
         if let Some(order) = value.get("order").and_then(|v| v.as_array()) {
             let mapped: Vec<serde_json::Value> = order
                 .iter()
-                .filter_map(|id| id.as_str().and_then(|id| ids.get(id)).cloned())
+                .filter_map(|id| id.as_str())
+                .map(|id| ids.get(id).cloned().unwrap_or_else(|| id.to_string()))
                 .map(Into::into)
                 .collect();
             value["order"] = mapped.into();
             write_json(path, &value)?;
         }
     }
-    Ok(())
+    Ok(ids)
 }
 
 fn copy_dir(
     src: &Path,
     dst: &Path,
+    keep: &impl Fn(&str) -> bool,
     ids: &mut HashMap<String, String>,
     jsons: &mut Vec<PathBuf>,
 ) -> io::Result<()> {
@@ -178,18 +192,23 @@ fn copy_dir(
         } else if hidden(&name) {
             continue;
         } else if ft.is_dir() {
-            copy_dir(&e.path(), &to, ids, jsons)?;
+            copy_dir(&e.path(), &to, keep, ids, jsons)?;
         } else if name.ends_with(".md") {
             let source = fs::read_to_string(e.path())?;
-            let new_id = Uuid::new_v4().to_string();
             let old = frontmatter::split(&source)
                 .yaml
                 .and_then(frontmatter::parse)
                 .and_then(|m| m.id);
-            if let Some(old) = old {
-                ids.insert(old, new_id.clone());
+            match old {
+                Some(old) if keep(&old) => safe_write(&to, source.as_bytes())?,
+                old => {
+                    let new_id = Uuid::new_v4().to_string();
+                    if let Some(old) = old {
+                        ids.insert(old, new_id.clone());
+                    }
+                    safe_write(&to, frontmatter::set_id(&source, &new_id).as_bytes())?;
+                }
             }
-            safe_write(&to, frontmatter::set_id(&source, &new_id).as_bytes())?;
         } else {
             fs::copy(e.path(), &to)?;
         }
@@ -244,7 +263,10 @@ impl Library {
     }
 
     /// Runs a file change, then rescans and emits events, whether or not it worked.
-    fn mutate<T>(&self, f: impl FnOnce(&Library, &mut State) -> AppResult<T>) -> AppResult<T> {
+    pub(super) fn mutate<T>(
+        &self,
+        f: impl FnOnce(&Library, &mut State) -> AppResult<T>,
+    ) -> AppResult<T> {
         let mut st = self.lock()?;
         let result = f(self, &mut st);
         if let Err(e) = &result {
@@ -260,7 +282,7 @@ impl Library {
         result
     }
 
-    fn node_in_tree(&self, id: &str) -> AppResult<TreeNode> {
+    pub(super) fn node_in_tree(&self, id: &str) -> AppResult<TreeNode> {
         find(&self.tree()?, id).ok_or_else(gone)
     }
 
@@ -641,7 +663,7 @@ impl Library {
         out
     }
 
-    fn trash_entry(&self, id: &str) -> AppResult<(PathBuf, TrashFile)> {
+    pub(super) fn trash_entry(&self, id: &str) -> AppResult<(PathBuf, TrashFile)> {
         self.trash_entries()
             .into_iter()
             .find(|(_, info)| info.id == id)
@@ -839,7 +861,7 @@ impl Library {
         })
     }
 
-    fn live(&self, st: &State, id: &str) -> AppResult<NodeRow> {
+    pub(super) fn live(&self, st: &State, id: &str) -> AppResult<NodeRow> {
         st.index
             .node(id)?
             .filter(|n| n.trashed_at.is_none())
@@ -847,7 +869,7 @@ impl Library {
     }
 
     /// A project or folder to put things in; `None` for Unsorted.
-    fn container(&self, st: &State, id: &str) -> AppResult<Option<NodeRow>> {
+    pub(super) fn container(&self, st: &State, id: &str) -> AppResult<Option<NodeRow>> {
         if id == UNSORTED_ID {
             return Ok(None);
         }
