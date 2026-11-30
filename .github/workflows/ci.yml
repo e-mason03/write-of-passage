@@ -1,8 +1,16 @@
 name: CI
 
+# Pull requests get one run per push; the merge-ref run tests what would land.
 on:
   push:
+    branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      full:
+        description: Run every job, even ones that already passed on these inputs
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,9 +21,74 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  TAURI_DRIVER_VERSION: 2.2.0
 
 jobs:
+  # Hashes each job's inputs and skips jobs that already passed on the same
+  # inputs, so a new push only re-runs failed jobs and jobs its changes affect.
+  plan:
+    runs-on: ubuntu-26.04
+    outputs:
+      lint: ${{ inputs.full || steps.lint.outputs.cache-hit != 'true' }}
+      test: ${{ inputs.full || steps.test.outputs.cache-hit != 'true' }}
+      build: ${{ inputs.full || steps.build.outputs.cache-hit != 'true' }}
+      e2e-ubuntu: ${{ inputs.full || steps.e2e-ubuntu.outputs.cache-hit != 'true' }}
+      e2e-fedora: ${{ inputs.full || steps.e2e-fedora.outputs.cache-hit != 'true' }}
+      lint-hash: ${{ steps.hash.outputs.lint }}
+      test-hash: ${{ steps.hash.outputs.test }}
+      build-hash: ${{ steps.hash.outputs.build }}
+      e2e-hash: ${{ steps.hash.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Hash each job's inputs
+        id: hash
+        run: |
+          h() { git ls-files -s -- . "$@" | sha256sum | cut -c1-32; }
+          # Files no job but lint reads. This workflow stays in every set.
+          other=(':(exclude)docs' ':(exclude,glob)*.md' ':(exclude)LICENSE'
+                 ':(exclude).github/workflows/weekly.yml' ':(exclude)src-tauri/fuzz'
+                 ':(exclude)eslint.config.js' ':(exclude).prettierrc.json'
+                 ':(exclude).prettierignore')
+          {
+            echo "lint=$(h)"
+            echo "test=$(h "${other[@]}" ':(exclude)tests/e2e')"
+            echo "build=$(h "${other[@]}" ':(exclude)tests' ':(exclude)src-tauri/tests')"
+            echo "e2e=$(h "${other[@]}" ':(exclude)tests/fixtures' ':(exclude)src-tauri/tests')"
+          } | tee -a "$GITHUB_OUTPUT"
+      - id: lint
+        uses: actions/cache/restore@v6
+        with:
+          path: .ci-pass
+          key: ci-pass-lint-${{ steps.hash.outputs.lint }}
+          lookup-only: true
+      - id: test
+        uses: actions/cache/restore@v6
+        with:
+          path: .ci-pass
+          key: ci-pass-test-${{ steps.hash.outputs.test }}
+          lookup-only: true
+      - id: build
+        uses: actions/cache/restore@v6
+        with:
+          path: packages
+          key: packages-${{ steps.hash.outputs.build }}
+          lookup-only: true
+      - id: e2e-ubuntu
+        uses: actions/cache/restore@v6
+        with:
+          path: .ci-pass
+          key: ci-pass-e2e-ubuntu-${{ steps.hash.outputs.e2e }}
+          lookup-only: true
+      - id: e2e-fedora
+        uses: actions/cache/restore@v6
+        with:
+          path: .ci-pass
+          key: ci-pass-e2e-fedora-${{ steps.hash.outputs.e2e }}
+          lookup-only: true
+
   lint:
+    needs: plan
+    if: needs.plan.outputs.lint == 'true'
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
@@ -33,8 +106,15 @@ jobs:
           workspaces: src-tauri
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
+      - run: mkdir -p .ci-pass && touch .ci-pass/ok
+      - uses: actions/cache/save@v6
+        with:
+          path: .ci-pass
+          key: ci-pass-lint-${{ needs.plan.outputs.lint-hash }}
 
   test:
+    needs: plan
+    if: needs.plan.outputs.test == 'true'
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
@@ -52,8 +132,17 @@ jobs:
       - run: pnpm test
       - name: Index rebuild budget (2,000 documents in under 3 s)
         run: pnpm test:budget
+      - run: mkdir -p .ci-pass && touch .ci-pass/ok
+      - uses: actions/cache/save@v6
+        with:
+          path: .ci-pass
+          key: ci-pass-test-${{ needs.plan.outputs.test-hash }}
 
+  # The packages cache doubles as build's pass marker and as the e2e jobs'
+  # input when build is skipped.
   build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
@@ -69,24 +158,36 @@ jobs:
           workspaces: src-tauri
       - run: pnpm install --frozen-lockfile
       - run: pnpm tauri build
+      - name: Collect the packages
+        run: |
+          bundle=src-tauri/target/release/bundle
+          mkdir -p packages/appimage packages/deb packages/rpm
+          cp "$bundle"/appimage/*.AppImage packages/appimage/
+          cp "$bundle"/deb/*.deb packages/deb/
+          cp "$bundle"/rpm/*.rpm packages/rpm/
+      - uses: actions/cache/save@v6
+        with:
+          path: packages
+          key: packages-${{ needs.plan.outputs.build-hash }}
       - uses: actions/upload-artifact@v7
         with:
           name: packages
           if-no-files-found: error
-          path: |
-            src-tauri/target/release/bundle/appimage/*.AppImage
-            src-tauri/target/release/bundle/deb/*.deb
-            src-tauri/target/release/bundle/rpm/*.rpm
+          path: packages/
 
   e2e-ubuntu:
-    needs: build
+    needs: [plan, build]
+    if: >-
+      !cancelled() && needs.plan.outputs.e2e-ubuntu == 'true' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/cache/restore@v6
         with:
-          name: packages
           path: packages
+          key: packages-${{ needs.plan.outputs.build-hash }}
+          fail-on-cache-miss: true
       - name: Install the .deb, the WebDriver and Xvfb
         run: |
           sudo apt-get update
@@ -96,36 +197,65 @@ jobs:
         with:
           node-version: lts/*
           cache: pnpm
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo install tauri-driver --locked
+      - id: tauri-driver
+        uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/tauri-driver
+          key: tauri-driver-ubuntu-26.04-${{ env.TAURI_DRIVER_VERSION }}
+      - if: steps.tauri-driver.outputs.cache-hit != 'true'
+        uses: dtolnay/rust-toolchain@stable
+      - if: steps.tauri-driver.outputs.cache-hit != 'true'
+        run: cargo install tauri-driver --locked --version "$TAURI_DRIVER_VERSION"
       - run: pnpm install --frozen-lockfile
       - name: Smoke test against the installed package
         run: xvfb-run -a pnpm test:e2e
         env:
           WOP_E2E_APP: /usr/bin/write-of-passage
+      - run: mkdir -p .ci-pass && touch .ci-pass/ok
+      - uses: actions/cache/save@v6
+        with:
+          path: .ci-pass
+          key: ci-pass-e2e-ubuntu-${{ needs.plan.outputs.e2e-hash }}
 
   # Non-blocking until Fedora's WebKitWebDriver (from webkitgtk6.0) is confirmed
   # to drive a webkit2gtk-4.1 app (Phase 0 spec §8).
   e2e-fedora:
-    needs: build
+    needs: [plan, build]
+    if: >-
+      !cancelled() && needs.plan.outputs.e2e-fedora == 'true' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped')
     runs-on: ubuntu-26.04
     continue-on-error: true
     container: fedora:latest
     steps:
+      # tar and zstd let actions/cache read the Ubuntu-made packages cache.
       - name: Install tools, the WebDriver and Xvfb
-        run: dnf install -y git nodejs cargo xorg-x11-server-Xvfb webkitgtk6.0
+        run: dnf install -y git nodejs cargo tar zstd xorg-x11-server-Xvfb webkitgtk6.0
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/cache/restore@v6
         with:
-          name: packages
           path: packages
+          key: packages-${{ needs.plan.outputs.build-hash }}
+          fail-on-cache-miss: true
       - run: dnf install -y ./packages/rpm/*.rpm
       - uses: pnpm/action-setup@v6
-      - run: cargo install tauri-driver --locked
+      - id: fedora
+        run: echo "release=$(rpm -E %fedora)" >> "$GITHUB_OUTPUT"
+      - id: tauri-driver
+        uses: actions/cache@v6
+        with:
+          path: /github/home/.cargo/bin/tauri-driver
+          key: tauri-driver-fedora-${{ steps.fedora.outputs.release }}-${{ env.TAURI_DRIVER_VERSION }}
+      - if: steps.tauri-driver.outputs.cache-hit != 'true'
+        run: cargo install tauri-driver --locked --version "$TAURI_DRIVER_VERSION"
       - run: pnpm install --frozen-lockfile
       - name: Smoke test against the installed package
         run: xvfb-run -a pnpm test:e2e
         env:
           WOP_E2E_APP: /usr/bin/write-of-passage
           TAURI_DRIVER: /github/home/.cargo/bin/tauri-driver
+      - run: mkdir -p .ci-pass && touch .ci-pass/ok
+      - uses: actions/cache/save@v6
+        with:
+          path: .ci-pass
+          key: ci-pass-e2e-fedora-${{ needs.plan.outputs.e2e-hash }}

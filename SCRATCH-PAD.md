@@ -36,6 +36,8 @@ A running log of important project discoveries, improvements, and ideas.
 
 - **FTS5 has no index on `UNINDEXED` columns,** so `DELETE FROM doc_text WHERE id = ?` scans every document's text. Replacing each document's text that way made a 2,000-document rebuild take 15 s. A `doc_rowid` table (id → FTS rowid) brings it to about 0.9 s on a 12-thread laptop (0.3 s parsing in parallel, 0.6 s writing the index).
 
+- **CI ran every job twice per pull-request push** (a `push` run and a `pull_request` run, in separate concurrency groups and cache scopes), about 10 min of runners each, and pushed the Actions cache past its 10 GB limit. `push` now runs only on `main`. A `plan` job hashes each job's inputs (`git ls-files -s` over a pathspec) and skips any job with a pass marker in the cache for that hash, so a push re-runs only failed jobs and jobs its changes affect. Build's marker is the packages cache, which e2e restores when build is skipped. `workflow_dispatch` with `full` forces every job. `tauri-driver` is pinned and cached instead of compiled each run.
+
 - **Phase 2 budgets, measured in the debug build under Xvfb:** opening a 100,000-word document takes about 0.7 s, and the 95th-percentile keystroke (transaction, DOM update and forced layout) in a 50,000-word document is about 6 ms. The release build should do better.
 
 ## Potential Features
