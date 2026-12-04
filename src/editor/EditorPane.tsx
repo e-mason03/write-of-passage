@@ -1,5 +1,6 @@
 // The writing surface (Phase 2 spec §2): the editor, its bars, autosave,
 // conflicts, focus mode and zoom.
+import { Overlay } from "../app/Dialogs";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import {
@@ -50,6 +51,9 @@ export function EditorPane({ libraryId }: { libraryId: string }) {
   const focusMode = useWorkspace((s) => s.focusMode);
   const tree = useWorkspace((s) => s.tree);
   const restore = useWorkspace((s) => s.restore);
+  const rightPanel = useWorkspace((s) => s.rightPanel);
+  const rightCollapsed = useSettings((s) => s.settings.layout.right_collapsed);
+  const historyShown = rightPanel === "history" && !rightCollapsed;
   const editorSettings = useSettings((s) => s.settings.editor);
   const update = useSettings((s) => s.update);
 
@@ -164,6 +168,9 @@ export function EditorPane({ libraryId }: { libraryId: string }) {
         renamed: (id, title, hash) => {
           if (session.id === id) session.renamed(title, hash);
         },
+        snapshot: (name) => session.snapshot("manual", name),
+        restoreVersion: (ast) => session.restoreVersion(ast),
+        currentText: () => session.currentText(),
       },
     });
     // Tests drive the editor through this.
@@ -307,7 +314,7 @@ export function EditorPane({ libraryId }: { libraryId: string }) {
       .onCloseRequested(async (event) => {
         event.preventDefault();
         const saved = await Promise.race([
-          session ? session.flush() : Promise.resolve(true),
+          session ? session.flushForQuit() : Promise.resolve(true),
           new Promise<boolean>((r) => setTimeout(() => r(false), QUIT_WAIT_MS)),
         ]);
         if (saved && !session?.view.conflict) await win.destroy();
@@ -402,6 +409,14 @@ export function EditorPane({ libraryId }: { libraryId: string }) {
           onFont={(f) => s?.setMeta({ font: f })}
           onSize={(n) => s?.setMeta({ size: n })}
           onFocusMode={() => ws.getState().set({ focusMode: true })}
+          historyShown={historyShown}
+          onHistory={() => {
+            // A collapsed panel opens on History, whatever it showed last.
+            if (rightCollapsed) {
+              ws.getState().set({ rightPanel: "history", focusMode: false });
+              void update({ layout: { right_collapsed: false } });
+            } else ws.getState().toggleHistory();
+          }}
         />
       )}
       {view?.conflict && (
@@ -430,15 +445,18 @@ export function EditorPane({ libraryId }: { libraryId: string }) {
         </button>
       )}
       {quitBlocked && (
-        <div className="banner" role="alert">
-          <span>Your latest changes haven't been saved.</span>
-          <button onClick={() => setQuitBlocked(false)}>
-            Keep the app open
-          </button>
-          <button onClick={() => void getCurrentWindow().destroy()}>
-            Quit anyway
-          </button>
-        </div>
+        // Over any open dialog, so "Quit anyway" can always be reached.
+        <Overlay>
+          <div className="banner quit-banner" role="alert">
+            <span>Your latest changes haven't been saved.</span>
+            <button onClick={() => setQuitBlocked(false)}>
+              Keep the app open
+            </button>
+            <button onClick={() => void getCurrentWindow().destroy()}>
+              Quit anyway
+            </button>
+          </div>
+        </Overlay>
       )}
       <div
         ref={setScroller}

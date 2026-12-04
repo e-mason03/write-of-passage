@@ -1,16 +1,22 @@
+use crate::backup::restore::Opened;
+use crate::backup::service::Scheduler;
 use crate::error::{AppError, AppResult, ErrorCode};
 use crate::library::{self, FolderState, LibraryInfo};
 use crate::logging;
+use crate::secrets::Secrets;
 use crate::settings::{HeaderPresets, Settings, SettingsStore, SettingsWarning};
 use crate::storage::ast::{DocBody, Document, Meta};
+use crate::storage::history;
 use crate::storage::index::{Fresh, Kind, SearchHit};
 use crate::storage::service::{DocLoad, DocSaved, Library, NewDocDefaults, Rebuilt, TreeNode};
 use crate::storage::tree::{Renamed, TRASH_MAX_AGE, TrashItem};
+use crate::storage::versions::{Listed, Version};
 use crate::storage::watcher::{self, LibraryWatcher};
 use crate::unsaved;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -19,7 +25,13 @@ pub struct AppState {
     pub settings: Mutex<SettingsStore>,
     pub warnings: Mutex<Vec<SettingsWarning>>,
     pub library: Mutex<Option<Arc<Library>>>,
+    pub library_info: Mutex<Option<LibraryInfo>>,
     pub watcher: Mutex<Option<LibraryWatcher>>,
+    pub scheduler: Mutex<Option<Scheduler>>,
+    pub backup_running: Arc<AtomicBool>,
+    /// The snapshot the restore screen has open.
+    pub opened_backup: Mutex<Option<(PathBuf, Arc<Opened>)>>,
+    pub secrets: Mutex<Option<Arc<Secrets>>>,
 }
 
 impl AppState {
@@ -28,7 +40,12 @@ impl AppState {
             settings: Mutex::new(settings),
             warnings: Mutex::new(warnings),
             library: Mutex::new(None),
+            library_info: Mutex::new(None),
             watcher: Mutex::new(None),
+            scheduler: Mutex::new(None),
+            backup_running: Arc::new(AtomicBool::new(false)),
+            opened_backup: Mutex::new(None),
+            secrets: Mutex::new(None),
         }
     }
 }
@@ -42,14 +59,15 @@ pub struct Startup {
     default_library_path: Option<PathBuf>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> AppResult<std::sync::MutexGuard<'_, T>> {
+pub fn lock<T>(m: &Mutex<T>) -> AppResult<std::sync::MutexGuard<'_, T>> {
     m.lock()
         .map_err(|_| AppError::new(ErrorCode::Internal, "Internal state is unavailable."))
 }
 
 /// Opens the index, starts the watcher, and scans in the background so the
 /// window shows before the scan finishes (spec §7.5).
-fn start_library(app: &AppHandle, state: &AppState, root: &Path) -> AppResult<()> {
+pub fn start_library(app: &AppHandle, state: &AppState, root: &Path) -> AppResult<()> {
+    let info = library::open(root)?;
     let device_id = lock(&state.settings)?.get().device_id.to_string();
     let emitter = app.clone();
     let lib = Library::open(
@@ -67,10 +85,19 @@ fn start_library(app: &AppHandle, state: &AppState, root: &Path) -> AppResult<()
         Err(e) => tracing::warn!(error = %e, "file watcher unavailable"),
     }
     *lock(&state.library)? = Some(lib.clone());
+    *lock(&state.scheduler)? = None;
+    if let Err(e) =
+        crate::backup_commands::start_scheduler(app, state, root, &info.library_id.to_string())
+    {
+        tracing::warn!(error = %e, "backup scheduler unavailable");
+    }
+    *lock(&state.library_info)? = Some(info);
     let weak = Arc::downgrade(&lib);
     std::thread::spawn(move || {
         let result = match lib.fresh() {
-            Fresh::Existing => lib.refresh(),
+            Fresh::Existing => lib
+                .refresh()
+                .and_then(|()| lib.history_sync(chrono::Utc::now()).map(drop)),
             _ => lib
                 .rebuild()
                 .map(|r| tracing::info!(documents = r.documents, ms = r.ms, "index rebuilt")),
@@ -81,6 +108,16 @@ fn start_library(app: &AppHandle, state: &AppState, root: &Path) -> AppResult<()
         drop(lib);
         purge_daily(weak);
     });
+    Ok(())
+}
+
+/// Closes the library: no watcher, scheduler or open snapshot (before a
+/// whole-library restore).
+pub fn stop_library(state: &AppState) -> AppResult<()> {
+    *lock(&state.scheduler)? = None;
+    *lock(&state.watcher)? = None;
+    *lock(&state.library)? = None;
+    *lock(&state.library_info)? = None;
     Ok(())
 }
 
@@ -96,6 +133,12 @@ fn purge_daily(lib: std::sync::Weak<Library>) {
         drop(lib);
         std::thread::sleep(DAY);
     }
+}
+
+pub fn library_of(state: &AppState) -> AppResult<Arc<Library>> {
+    lock(&state.library)?
+        .clone()
+        .ok_or_else(|| AppError::new(ErrorCode::LibraryNotOpen, "No library is open."))
 }
 
 fn library(state: &State<AppState>) -> AppResult<Arc<Library>> {
@@ -304,6 +347,50 @@ pub fn project_presets_set(
     library(&state)?.set_project_presets(&project_id, presets)
 }
 
+#[tauri::command]
+pub fn history_list(state: State<AppState>, doc_id: String) -> AppResult<Vec<Listed>> {
+    library(&state)?.history_listed(&doc_id)
+}
+
+#[tauri::command]
+pub fn history_version(
+    state: State<AppState>,
+    doc_id: String,
+    taken_at: String,
+) -> AppResult<Version> {
+    library(&state)?.history_version(&doc_id, &taken_at)
+}
+
+/// Takes a snapshot of the file, or of `meta` and `ast` when the editor's
+/// version is the one about to be lost.
+#[tauri::command]
+pub fn history_take(
+    state: State<AppState>,
+    doc_id: String,
+    reason: history::Reason,
+    name: Option<String>,
+    meta: Option<Meta>,
+    ast: Option<DocBody>,
+) -> AppResult<Option<history::Entry>> {
+    let content = meta.zip(ast);
+    library(&state)?.history_take(&doc_id, reason, name, content, chrono::Utc::now())
+}
+
+#[tauri::command]
+pub fn history_restore_as_new(
+    state: State<AppState>,
+    doc_id: String,
+    taken_at: String,
+) -> AppResult<TreeNode> {
+    library(&state)?.history_restore_as_new(&doc_id, &taken_at)
+}
+
+/// Plain text of editor content, for the history panel's word diff.
+#[tauri::command]
+pub fn doc_plain_text(meta: Meta, ast: DocBody) -> String {
+    crate::storage::versions::plain_text(meta, ast)
+}
+
 /// End-to-end tests set this to a file that records what would have been opened.
 const OPENER_LOG: &str = "WOP_E2E_OPENER_LOG";
 
@@ -395,7 +482,7 @@ pub async fn index_rebuild(app: AppHandle) -> AppResult<Rebuilt> {
     .map_err(|_| AppError::new(ErrorCode::Internal, "The rebuild stopped unexpectedly."))?
 }
 
-fn remember(state: &State<AppState>, info: &LibraryInfo) -> AppResult<()> {
+pub fn remember(state: &AppState, info: &LibraryInfo) -> AppResult<()> {
     lock(&state.settings)?.update(json!({ "library_path": info.path }))?;
     tracing::info!(library_id = %info.library_id, "library opened");
     Ok(())

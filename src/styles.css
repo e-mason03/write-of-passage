@@ -51,6 +51,48 @@ button {
   cursor: pointer;
 }
 
+/* Checkboxes drawn here so they take the theme fill and centre their tick;
+   radios use the native control in the theme colour. */
+input[type="radio"] {
+  accent-color: var(--wop-fill);
+}
+input[type="checkbox"] {
+  appearance: none;
+  flex: none;
+  display: inline-grid;
+  place-content: center;
+  width: 16px;
+  height: 16px;
+  margin: 0 0 2px;
+  /* Its baseline would come from the empty tick, so centre it instead. */
+  vertical-align: middle;
+  border: 1px solid var(--wop-text-muted);
+  border-radius: 4px;
+  background: var(--wop-bg);
+  cursor: pointer;
+}
+input[type="checkbox"]::before {
+  content: "";
+  width: 8px;
+  height: 4px;
+  border-left: 2px solid var(--wop-fill-text);
+  border-bottom: 2px solid var(--wop-fill-text);
+  /* The tick's corner sits low after rotating; lift it to the middle. */
+  transform: translateY(-1px) rotate(-45deg);
+  visibility: hidden;
+}
+input[type="checkbox"]:checked {
+  background: var(--wop-fill);
+  border-color: var(--wop-fill);
+}
+input[type="checkbox"]:checked::before {
+  visibility: visible;
+}
+input[type="checkbox"]:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
 button.primary {
   background: var(--wop-fill);
   color: var(--wop-fill-text);
@@ -277,6 +319,11 @@ button.primary {
 .dialog > p,
 .dialog label {
   margin: 12px 0;
+}
+/* A form's buttons sit clear of the field above them. */
+.dialog form > .row,
+.dialog form > button {
+  margin-top: 12px;
 }
 .dialog label:not(.check) {
   display: grid;

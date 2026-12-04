@@ -14,6 +14,35 @@ A running log of important project discoveries, improvements, and ideas.
   - A body opening with `---` … `---` read back as front matter.
   - A duplicate footnote definition kept as `Raw` became the first definition on the next read, once the real one moved to the end.
 
+- **Found while building Phase 3:**
+  - "Back up now" hung in the e2e run. The command read the backup identity from the keyring up front, on an async runtime thread, even with encryption off; the blocking Secret Service call stalled there. The identity is now looked up only when an encrypted snapshot needs checking or opening, on the backup's own thread.
+  - Snapshot names have one-second precision, so two backups in the same second (a manual "Back up now" straight after a scheduled run, or the retry after a failed check) collided and the second failed. The writer now moves to the next free second.
+
+- **Found in the first hands-on test of Phase 3** (reproduced with throwaway WebDriver specs before fixing):
+  - A whole-library restore made right after a backup emptied the library. The `pre-restore` snapshot took part in GFS rotation, and as the newest in its hour it pushed out the hourly snapshot being restored. `replace_library` then deleted the library's contents (and `.wop/library.json`) before finding the source gone, and the app was left with no library open. Pre-restore snapshots now sit outside the tiers (kept 30 days on their own), and the restore copies the snapshot into `.wop-restore/` first, swapping it in only once the copy is complete. The library is reopened whether the restore worked or not.
+  - With `.wop` deleted too, the pre-restore backup failed (no folder for the lock file), and so did its fallback to this computer: after any earlier success, a missing base folder counts as an unplugged drive. The lock now recreates `.wop`, and the fallback's base folder is created first.
+  - The "Quit anyway" banner rendered under open dialogs, so a window whose save failed couldn't be closed without killing it. It's now portalled above every dialog.
+  - After the library folder was deleted, the first-run screen could only make a new library, with a new id, so the old backups were unreachable. It now says the library is missing and offers "Restore from a backup…", which lists every library's backups and restores into the folder, keeping the library id.
+  - Trash entries whose files were deleted outside the app were still listed, and restoring them failed. They're left out of the list now (Empty Trash still removes them), and the window refreshes the tree and Trash when it regains focus, since `.wop/` isn't watched. A failed tree or Trash read no longer leaves the other stale.
+  - Daily backups and "Back up now" made a new snapshot even when nothing had changed. They now report "Nothing changed" unless the fingerprint (plus whether encryption is on) differs from the last good snapshot's; pre-restore snapshots are always made.
+  - `backup::run` tests failed now and then with `Busy`: a child process forked by another test can hold a copy of a just-released lock until it execs. Taking the backup locks now retries for up to half a second.
+  - The file watcher stopped noticing deletions (and new project folders) once the app had been open a little while. notify reports `Access(Open)` whenever a folder is opened, the watcher counted that as a change, and every rescan opens the root: a loop of rescans whose events kept the 300 ms debounce from ever going quiet, so real changes waited (found running QA steps 8–10 against a release build; over 1,000 open events in a minute). Access events are ignored now, and only relevant events restart the debounce. `RUST_LOG=wop_lib::storage::watcher=debug` logs each event.
+  - Choosing a new backup folder after any earlier success (QA step 4: a same-disk folder, then a USB drive) gave "The backup folder isn't available": the unplugged-drive rule treated any missing base folder as the wrong drive once the library had ever backed up. The status file now records which folder the last success went to (`success_location`), and only that folder gets the rule.
+  - On NVIDIA's proprietary driver (GTX 1080 Ti, Wayland), WebKitGTK's DMA-BUF renderer left bands of the window unpainted whenever it regained focus (Alt+Tab, or the folder dialog closing), which also hid the backup folder messages. `WEBKIT_DISABLE_DMABUF_RENDERER=1` fixed it, so `main` now sets it when `/proc/driver/nvidia/version` exists, unless the user already set it; the log says when it did.
+  - With unchanged libraries no longer getting new snapshots, a drive that came back after a day or more with nothing changed left the badge amber or red for good: "overdue" counted only from the last new snapshot. A run that finds the newest snapshot still matching the library now records `current_at`; overdue counts from the later of the two, and the badge says "Backup up to date". A change still waiting for its hourly run doesn't count.
+  - **Found by the /ship review of the Phase 3 branch:**
+    - A whole-library restore with the drive unplugged recorded its fallback pre-restore copy as a success, so the next run treated the drive's empty mount point as a new folder and backed up onto the system disk. The fallback pre-restore now runs with a throwaway status (`service::pre_restore`).
+    - Turning encryption off and on again overwrote the stored identity, stranding earlier archives. `encryption_identity` reuses the stored one.
+    - With unchanged libraries skipping their daily snapshot, the weekly test restore (dailies only) almost never ran. It now uses the newest good unencrypted hourly or daily.
+    - Rotation applied the encrypted limits (6 months) to old unencrypted snapshots as soon as encryption was turned on. Each format now keeps its own tiers.
+    - A backup failing its check twice was retried every minute, writing two full `_FAILED` copies each time. `last_failed` holds the next scheduled try off for an hour.
+    - A restore failing mid-swap said "Your library wasn't changed" over a half-replaced library. The current contents now move aside (`.wop-replaced`) and the swap is undone on failure; only an undo that fails is reported as incomplete.
+    - Pre-restore copies kept on this computer were pruned by the fallback rules (3 copies, 7 days); they now stay their 30 days.
+    - Overlapping runs could write back stale local status: a status lock (`backup-status-<id>.lock`) now covers the read-modify-write.
+    - A scheduled backup already running during a whole-library restore could snapshot a half-swapped library. The restore waits for and holds the library's backup lock while it swaps.
+    - A failed encrypted archive left its `.sha256` behind; it's renamed along with the archive now.
+  - `color-scheme` was always `dark light`, so native controls (the block-style menu) were drawn dark in light mode. The theme controller now sets it to the resolved variant. Checkboxes are drawn in CSS so they use the theme fill with a centred tick.
+
 - **Found by CI on the Phase 2 pull request:**
   - Raw text could be read back as part of the block before it: a supported list after a `Raw` list of the same kind (for example a task list then a bulleted list, which another tool wrote with different markers), or indented raw text after a list. Lists are written with their marker at the left edge, so text that sat outside the list in the original file can land inside it. The Phase 1 property test found the second case (`" - a\n\n  \\\n---\n"`). When a raw block is next to another block, the serializer now checks whether the pair reads back as written, and puts an empty `<!-- -->` comment between them if it doesn't. This also lifts the old limit where a list after a raw list stopped being editable.
   - Esc only closed a dialog while focus was inside it, and a tree refresh can take focus back after a dialog opens. Dialogs now take Esc first (`src/app/escape.ts`), wherever focus is, and only the topmost one closes.
@@ -57,6 +86,11 @@ A running log of important project discoveries, improvements, and ideas.
 - Show the unreferenced footnotes the parser creates from duplicate definitions, with an option to delete them.
 - Reopen the last document on launch. Phase 2 starts with nothing open.
 - A "restart numbering" alternative for lists, if users ask: today it takes a paragraph between two lists (Phase 2 §2.4).
+- **Git mode** ([Phase 3 §9](docs/specs/phase-3-backups.md)), the phase's stretch goal, wasn't built. It may slip to Phase 7 as the spec allows.
+- A proper document menu. Phase 3's "Version history…" is a History button on the editor toolbar for now, with Ctrl+Shift+H.
+- Show the snapshots' history in the restore screen's tree, so a document can be restored from a version other than the snapshot's.
+- **Re-enter the recovery key** in Settings → Backups, to put the backup key back in the secret store. Found in Phase 3 QA step 11: once the key is gone from the keyring (a new machine, a reset keyring, a reinstall), new backups stay encrypted, but every restore needs the key typed in and nothing can take it back. Check the typed key matches `backup.recipient` before storing it.
+- **Hide or flag empty snapshots in Restore…** Found in Phase 3 QA: after a whole-library restore of an emptied library, the newest entry is its `pre-restore` copy with 0 documents, so the top of the list is the least useful choice. Maybe point at the newest hourly or daily instead.
 - v2: macOS and Windows, multi-device sync (maybe a CRDT layer later), and images in documents.
 
 ## Technical Discoveries
@@ -109,6 +143,28 @@ A running log of important project discoveries, improvements, and ideas.
   - Killing `tauri-driver` leaves the app it launched running. `wdio.conf.ts` now ends every app started with the run's throwaway HOME.
 - **`tauri-plugin-single-instance` hands a second launch to the running app,** so `--backup-now` must be handled before the plugin is set up ([Phase 3 §6](docs/specs/phase-3-backups.md)).
 
+- **keyring 4 is an all-in-one crate for its CLI.** The library API is `keyring-core` plus a store crate; the app uses `zbus-secret-service-keyring-store` with `rt-tokio-crypto-rust`. Its calls block, so they run on plain threads, never on a Tokio worker (checked November 2026, keyring-core 1.1, store 1.0.1).
+- **age's scrypt is very slow in debug builds** (about 20 s for a handful of operations at the default work factor), so the secrets tests lower it with `set_work_factor(10)` under `cfg(test)`. Release builds keep age's default.
+- **Failpoints are global to the process,** so a test that turns one on can break unrelated tests running in parallel. The backup crash test does what the safe-write one does: it reruns itself as a child process and aborts there.
+- **`std::fs::File::try_lock` is `flock` on Linux** (stable since Rust 1.89), so the backup locks need no extra crate.
+- **SQLite's `VACUUM INTO` works from a connection that only reads,** and it's safe while the app writes, so the index snapshot never copies the live file.
+- **Phase 3 decisions where the spec left room:**
+  - Before the first write to a document with no history, the file as it is on disk is kept as a snapshot, so an imported or outside-edited original isn't lost.
+  - History retention buckets hours in UTC (DST never merges or splits them) and days in local time. GFS rotation does the same for hours, and uses local days, ISO weeks and months.
+  - Both retention rules keep anything dated after "now", so a clock that jumps back never deletes recent snapshots. Rotation also always keeps the newest valid snapshot.
+  - "+120 / −35" in the history list counts words as bags (a word moved isn't counted), from each snapshot's Markdown body.
+  - After a first successful backup, a missing `wop-backup-<id>` folder at the location counts as "drive not there" rather than a fresh start. This keeps backups out of an empty mount point when the drive is unplugged.
+  - The weekly test restore compares the restored index with the document count recorded when the index was copied (`index_documents` in the manifest). A headless run's index may lag behind the files, so comparing it with the files' count would raise false alarms.
+  - Failed (`_FAILED`) snapshots are deleted after 30 days.
+  - "Back up now" makes an hourly (incremental) snapshot.
+  - Whole-library restore leaves hidden top-level entries other than `.wop` alone (a `.git` folder, a sync tool's marker). If the backup location is unavailable, the pre-restore copy goes to the local fallback folder; if that fails too, nothing is restored.
+  - Folders restore like documents: as a copy they keep their name and ids unless the folder is still in the library (then "Name (restored …)", new ids), and go back in their original parent, else their project, else become a project. Replacing one trashes the current folder and puts the restored one in its place.
+  - Backup folder messages ("Choose a folder outside the library." and the rest) open in their own small dialog; in the panel's text they were easy to miss. The FAT/exFAT note just says every backup is a full copy, without explaining hard links (asked for in the hands-on test; spec §3.2 asks the screen to say why disk use is higher, which this still does).
+  - Ctrl+Q closes the window through the normal close request, so the editor saves first; Ctrl+Shift+Q stays Quote.
+  - The first-run "Restore from a backup…" only restores into a folder with nothing in it but a leftover `.wop`, so it can't overwrite anyone's files.
+  - Replacing a project gives the copy moved to Trash new ids, so the restored items keep theirs (otherwise the rescan's duplicate-id rule would favour the trashed copy).
+  - The scheduler is a plain thread at nice 10, not a Tokio task: it only sleeps and runs blocking file work.
+
 ## Blockers & Open Questions
 
 <!-- Document unresolved technical challenges and questions. -->
@@ -126,6 +182,11 @@ None of these block Phase 0. Each one needs checking against current documentati
 - The manual checklist (`docs/qa/phase-2.md`) passes except its X11 steps, which need a VM and are deferred to the end of the project.
 - A rename box in the tree resets to the old name if a refresh shifts the rows while it's open, because rows are drawn by position. Worth fixing if it shows up in real use (for example while a sync tool is writing to the library).
 - The e2e tests check behaviour in the DOM; hover tooltips, the bubble menu's position and focus-mode dimming are only checked by hand.
+- The editor e2e spec failed once in about a dozen release-build runs (December 2026): Ctrl+] didn't size "big", so the saved Markdown lacked `{.size-lg}`. Two reruns passed. Probably a keystroke landing before the editor's handler is ready; worth a wait in the spec if it recurs in CI.
+
+**Phase 3**
+- The manual checklist (`docs/qa/phase-3.md`) passes on Ubuntu 26.04 GNOME (Wayland), with the key deleted from the keyring instead of a clean account. KDE Plasma (Wayland and X11) and Fedora haven't been run.
+- The keyring, FAT hard-link and `systemd-analyze` tests only run fully in CI (the keyring one is `#[ignore]` locally, so it never touches a real keyring). The new CI step that runs them hasn't run yet.
 
 **Phase 5**
 - The value Ghost's Admin API expects in the `Accept-Version` header.

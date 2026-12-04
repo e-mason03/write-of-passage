@@ -63,6 +63,14 @@ function fakeIpc(disk: { current: DocLoad }) {
     docMarkdown: vi.fn(async (_m: Meta, ast: DocBody) =>
       ast.blocks.map((b) => JSON.stringify(b)).join("\n"),
     ),
+    historyTake: vi.fn(
+      async (
+        _id: string,
+        _reason: string,
+        _name?: string | null,
+        _content?: { meta: Meta; ast: DocBody } | null,
+      ) => null,
+    ),
   };
 }
 
@@ -308,6 +316,76 @@ describe("DocSession", () => {
     await s.flush();
     expect(ipc.docSave.mock.calls[0]?.[1].title).toBe("New title");
     expect(ipc.docSave.mock.calls[0][3]).toBe("h5");
+  });
+
+  describe("version history", () => {
+    it("takes a close snapshot after saving", async () => {
+      const { s, ipc } = setup();
+      await s.open("d1");
+      editor.commands.insertContentAt(1, "X");
+      s.changed();
+      await s.close();
+      expect(ipc.docSave).toHaveBeenCalled();
+      expect(ipc.historyTake).toHaveBeenCalledWith("d1", "close");
+      expect(ipc.docSave.mock.invocationCallOrder[0]).toBeLessThan(
+        ipc.historyTake.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("keeps the editor's version before a reload discards it", async () => {
+      const { s, ipc, disk } = setup();
+      await s.open("d1");
+      editor.commands.insertContentAt(1, "Mine ");
+      s.changed();
+      disk.current = load("h2", "Theirs");
+      await s.changedOnDisk("h2");
+      await s.reload();
+      expect(ipc.historyTake).toHaveBeenCalledWith(
+        "d1",
+        "before-reload",
+        null,
+        { meta, ast: body("Mine Hello") },
+      );
+    });
+
+    it("keeps the disk version before Keep mine overwrites it", async () => {
+      const { s, ipc, disk } = setup();
+      await s.open("d1");
+      editor.commands.insertContentAt(1, "Mine ");
+      s.changed();
+      disk.current = load("h2", "Theirs");
+      await s.changedOnDisk("h2");
+      await s.keepMine();
+      expect(ipc.historyTake).toHaveBeenCalledWith("d1", "before-overwrite");
+      expect(ipc.historyTake.mock.invocationCallOrder[0]).toBeLessThan(
+        ipc.docSave.mock.invocationCallOrder[0],
+      );
+    });
+
+    it("restores a version as an undoable edit after a before-restore snapshot", async () => {
+      const { s, ipc } = setup();
+      await s.open("d1");
+      await s.restoreVersion(body("Older text"));
+      expect(ipc.historyTake).toHaveBeenCalledWith("d1", "before-restore");
+      expect(editor.state.doc.textContent).toBe("Older text");
+      expect(s.dirty).toBe(true);
+      editor.commands.undo();
+      expect(editor.state.doc.textContent).toBe("Hello");
+    });
+
+    it("saves first, then takes a named manual snapshot", async () => {
+      const { s, ipc } = setup();
+      await s.open("d1");
+      editor.commands.insertContentAt(1, "X");
+      s.changed();
+      await s.snapshot("manual", "Before the cut");
+      expect(ipc.docSave).toHaveBeenCalled();
+      expect(ipc.historyTake).toHaveBeenCalledWith(
+        "d1",
+        "manual",
+        "Before the cut",
+      );
+    });
   });
 });
 

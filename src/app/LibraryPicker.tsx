@@ -1,6 +1,8 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { useState } from "react";
+import { RecoverLibrary } from "../backup/RecoverLibrary";
 import { ipc, toAppError, type AppError, type LibraryInfo } from "../lib/ipc";
+import { useSettings } from "../settings/context";
 
 interface Props {
   defaultPath: string | null;
@@ -18,6 +20,13 @@ export function LibraryPicker({ defaultPath, initialError, onOpened }: Props) {
   const [error, setError] = useState<AppError | null>(initialError);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [recovering, setRecovering] = useState(false);
+  const savedPath = useSettings((s) => s.settings.library_path);
+  const backupLocation = useSettings((s) => s.settings.backup.location);
+  // Where a backup goes back to: the library that went missing, or the default.
+  const target = savedPath ?? defaultPath;
+  // The saved library is gone or emptied, not a first run.
+  const lost = initialError?.code === "library-not-found" && savedPath;
 
   const run = async (task: () => Promise<void>) => {
     setBusy(true);
@@ -56,7 +65,17 @@ export function LibraryPicker({ defaultPath, initialError, onOpened }: Props) {
 
         {error && (
           <p className="error" role="alert">
-            {MESSAGES[error.code] ?? error.message}
+            {lost && error === initialError ? (
+              <>
+                Your library at <span className="path">{savedPath}</span> is
+                missing or was emptied.
+                {backupLocation
+                  ? " Restore it from a backup, or choose another folder."
+                  : " Choose another folder, or open an existing library."}
+              </>
+            ) : (
+              (MESSAGES[error.code] ?? error.message)
+            )}
           </p>
         )}
 
@@ -88,9 +107,18 @@ export function LibraryPicker({ defaultPath, initialError, onOpened }: Props) {
           </div>
         ) : (
           <div className="picker-actions">
+            {backupLocation && target && (
+              <button
+                className={lost ? "primary" : undefined}
+                disabled={busy}
+                onClick={() => setRecovering(true)}
+              >
+                Restore from a backup…
+              </button>
+            )}
             {defaultPath && (
               <button
-                className="primary"
+                className={lost ? undefined : "primary"}
                 disabled={busy}
                 onClick={() => chooseFolder(defaultPath)}
               >
@@ -119,6 +147,13 @@ export function LibraryPicker({ defaultPath, initialError, onOpened }: Props) {
           </div>
         )}
       </div>
+      {recovering && target && (
+        <RecoverLibrary
+          target={target}
+          onRestored={onOpened}
+          onClose={() => setRecovering(false)}
+        />
+      )}
     </main>
   );
 }

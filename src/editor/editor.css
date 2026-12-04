@@ -390,6 +390,12 @@
   background: var(--wop-surface-2);
   border-bottom: 1px solid var(--wop-border);
 }
+.quit-banner {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 70;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 35%);
+}
 .banner span {
   flex: 1;
 }

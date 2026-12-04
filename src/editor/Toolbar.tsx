@@ -25,6 +25,8 @@ export function Toolbar({
   onFont,
   onSize,
   onFocusMode,
+  historyShown,
+  onHistory,
 }: {
   editor: Editor;
   font: FontId;
@@ -33,6 +35,9 @@ export function Toolbar({
   onFont: (f: FontId) => void;
   onSize: (s: number) => void;
   onFocusMode: () => void;
+  /** History is in the right panel, so the button switches back to Goals. */
+  historyShown: boolean;
+  onHistory: () => void;
 }) {
   const state = useEditorState({
     editor,
@@ -99,6 +104,16 @@ export function Toolbar({
         onClick={onFocusMode}
       >
         Focus
+      </button>
+      <button
+        onClick={onHistory}
+        title={
+          historyShown
+            ? "Show goals (Ctrl+Shift+H)"
+            : "Version history (Ctrl+Shift+H)"
+        }
+      >
+        {historyShown ? "Goals" : "History"}
       </button>
       <div className="popover-anchor" ref={popover}>
         <button

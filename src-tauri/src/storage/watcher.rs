@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const DEBOUNCE: Duration = Duration::from_millis(300);
 pub const POLL_INTERVAL: Duration = Duration::from_secs(5);
@@ -133,6 +133,12 @@ fn run(
 ) {
     let handle = |ev: notify::Result<Event>| -> bool {
         let Ok(ev) = ev else { return false };
+        // Opening or reading isn't a change, and every rescan opens the
+        // folders, so counting it would rescan forever.
+        if matches!(ev.kind, EventKind::Access(_)) {
+            return false;
+        }
+        tracing::debug!(kind = ?ev.kind, paths = ?ev.paths, "watch event");
         if let (Some(w), EventKind::Create(_)) = (&native, &ev.kind) {
             for p in &ev.paths {
                 let top_level = p.parent() == Some(root.as_path());
@@ -161,11 +167,19 @@ fn run(
         if !pending {
             continue;
         }
-        // Wait until things go quiet, so one save or copy is one scan.
+        // Wait until things go quiet, so one save or copy is one scan. Only
+        // relevant events restart the wait (`.wop/` writes don't).
+        let mut quiet_at = Instant::now() + DEBOUNCE;
         loop {
-            match rx.recv_timeout(DEBOUNCE) {
+            let wait = quiet_at.saturating_duration_since(Instant::now());
+            if wait.is_zero() {
+                break;
+            }
+            match rx.recv_timeout(wait) {
                 Ok(ev) => {
-                    handle(ev);
+                    if handle(ev) {
+                        quiet_at = Instant::now() + DEBOUNCE;
+                    }
                 }
                 Err(RecvTimeoutError::Timeout) => break,
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -279,6 +293,56 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|p| p.name == "Novel" && p.children.len() == 1)
+        );
+    }
+
+    #[test]
+    fn reading_the_library_isnt_a_change_and_doesnt_starve_real_ones() {
+        let (dir, lib, events) = setup();
+        let _w = start(lib.clone(), Mode::Native).unwrap();
+        let root = dir.path().to_path_buf();
+        fs::write(root.join("Essays/b.md"), "Two\n").unwrap();
+        assert!(wait_for(&events, SECOND, changed), "write");
+        // Something keeps opening the folders, as every rescan does.
+        let stop = Arc::new(AtomicBool::new(false));
+        let reader = {
+            let (root, stop) = (root.clone(), stop.clone());
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let _ = fs::read_dir(&root).map(|d| d.count());
+                    let _ = fs::read_to_string(root.join("Essays/a.md"));
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            })
+        };
+        events.lock().unwrap().clear();
+        fs::remove_file(root.join("Essays/b.md")).unwrap();
+        let seen = wait_for(&events, SECOND, |e| {
+            matches!(e, LibraryEvent::Removed { .. })
+        });
+        stop.store(true, Ordering::Relaxed);
+        reader.join().unwrap();
+        assert!(seen, "delete while the folder is being read");
+    }
+
+    #[test]
+    fn a_project_made_with_mkdir_p_is_watched_all_the_way_down() {
+        let (dir, lib, events) = setup();
+        let _w = start(lib.clone(), Mode::Native).unwrap();
+        let root = dir.path();
+        // A project and a folder in one go, with a document straight after.
+        fs::create_dir_all(root.join("Novel/Part One")).unwrap();
+        fs::write(root.join("Novel/Part One/ch1.md"), "Chapter\n").unwrap();
+        assert!(wait_for(&events, SECOND, changed), "new project");
+        std::thread::sleep(Duration::from_millis(300));
+        events.lock().unwrap().clear();
+        fs::remove_file(root.join("Novel/Part One/ch1.md")).unwrap();
+        assert!(
+            wait_for(&events, SECOND, |e| matches!(
+                e,
+                LibraryEvent::Removed { .. }
+            )),
+            "delete inside the new folder"
         );
     }
 

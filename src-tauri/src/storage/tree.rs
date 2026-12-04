@@ -57,6 +57,15 @@ pub struct Renamed {
     pub hash: Option<String>,
 }
 
+/// Where `doc_insert` puts a new document.
+#[derive(Debug, Clone, Copy)]
+pub enum Place<'a> {
+    /// Just after this node, in its parent; Unsorted if it's gone.
+    After(&'a str),
+    /// Last in this project or folder (or Unsorted).
+    In(&'a str),
+}
+
 fn invalid_name() -> AppError {
     AppError::new(
         ErrorCode::NameInvalid,
@@ -88,13 +97,13 @@ fn kind_from(name: &str) -> Kind {
     }
 }
 
-fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+pub(super) fn write_json<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
     let mut bytes = serde_json::to_vec_pretty(value).expect("json always serializes");
     bytes.push(b'\n');
     safe_write(path, &bytes)
 }
 
-fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> io::Result<T> {
+pub(super) fn read_json<T: for<'de> Deserialize<'de>>(path: &Path) -> io::Result<T> {
     serde_json::from_slice(&fs::read(path)?).map_err(io::Error::other)
 }
 
@@ -120,36 +129,50 @@ fn hidden(name: &str) -> bool {
 /// Copies a folder, giving every document and folder inside a new id and
 /// rewriting the copied `order` lists to match.
 fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
+    copy_tree_keeping(src, dst, |_| false).map(drop)
+}
+
+/// Copies a folder. Ids for which `keep` is true stay; the rest are replaced,
+/// and `order` lists follow. Returns old id → new id for the replaced ones.
+pub fn copy_tree_keeping(
+    src: &Path,
+    dst: &Path,
+    keep: impl Fn(&str) -> bool,
+) -> io::Result<HashMap<String, String>> {
     let mut ids = HashMap::new();
     let mut jsons = Vec::new();
-    copy_dir(src, dst, &mut ids, &mut jsons)?;
+    copy_dir(src, dst, &keep, &mut ids, &mut jsons)?;
     for path in &jsons {
         let mut value: serde_json::Value = read_json(path)?;
-        let new_id = Uuid::new_v4().to_string();
-        if let Some(old) = value.get("id").and_then(|v| v.as_str()) {
-            ids.insert(old.to_string(), new_id.clone());
+        if let Some(old) = value.get("id").and_then(|v| v.as_str()).map(str::to_string)
+            && !keep(&old)
+        {
+            let new_id = Uuid::new_v4().to_string();
+            ids.insert(old, new_id.clone());
+            value["id"] = new_id.into();
+            write_json(path, &value)?;
         }
-        value["id"] = new_id.into();
-        write_json(path, &value)?;
     }
     for path in &jsons {
         let mut value: serde_json::Value = read_json(path)?;
         if let Some(order) = value.get("order").and_then(|v| v.as_array()) {
             let mapped: Vec<serde_json::Value> = order
                 .iter()
-                .filter_map(|id| id.as_str().and_then(|id| ids.get(id)).cloned())
+                .filter_map(|id| id.as_str())
+                .map(|id| ids.get(id).cloned().unwrap_or_else(|| id.to_string()))
                 .map(Into::into)
                 .collect();
             value["order"] = mapped.into();
             write_json(path, &value)?;
         }
     }
-    Ok(())
+    Ok(ids)
 }
 
 fn copy_dir(
     src: &Path,
     dst: &Path,
+    keep: &impl Fn(&str) -> bool,
     ids: &mut HashMap<String, String>,
     jsons: &mut Vec<PathBuf>,
 ) -> io::Result<()> {
@@ -169,23 +192,37 @@ fn copy_dir(
         } else if hidden(&name) {
             continue;
         } else if ft.is_dir() {
-            copy_dir(&e.path(), &to, ids, jsons)?;
+            copy_dir(&e.path(), &to, keep, ids, jsons)?;
         } else if name.ends_with(".md") {
             let source = fs::read_to_string(e.path())?;
-            let new_id = Uuid::new_v4().to_string();
             let old = frontmatter::split(&source)
                 .yaml
                 .and_then(frontmatter::parse)
                 .and_then(|m| m.id);
-            if let Some(old) = old {
-                ids.insert(old, new_id.clone());
+            match old {
+                Some(old) if keep(&old) => safe_write(&to, source.as_bytes())?,
+                old => {
+                    let new_id = Uuid::new_v4().to_string();
+                    if let Some(old) = old {
+                        ids.insert(old, new_id.clone());
+                    }
+                    safe_write(&to, frontmatter::set_id(&source, &new_id).as_bytes())?;
+                }
             }
-            safe_write(&to, frontmatter::set_id(&source, &new_id).as_bytes())?;
         } else {
             fs::copy(e.path(), &to)?;
         }
     }
     Ok(())
+}
+
+/// The trashed file or folder in a trash entry, if it's still there.
+fn trash_item(entry: &Path) -> Option<PathBuf> {
+    fs::read_dir(entry)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| !hidden(&file_name(p)) && file_name(p) != TRASH_FILE)
 }
 
 /// The `count_doc` key of a project's or folder's file (Phase 2 status bar counts).
@@ -235,7 +272,10 @@ impl Library {
     }
 
     /// Runs a file change, then rescans and emits events, whether or not it worked.
-    fn mutate<T>(&self, f: impl FnOnce(&Library, &mut State) -> AppResult<T>) -> AppResult<T> {
+    pub(super) fn mutate<T>(
+        &self,
+        f: impl FnOnce(&Library, &mut State) -> AppResult<T>,
+    ) -> AppResult<T> {
         let mut st = self.lock()?;
         let result = f(self, &mut st);
         if let Err(e) = &result {
@@ -251,7 +291,7 @@ impl Library {
         result
     }
 
-    fn node_in_tree(&self, id: &str) -> AppResult<TreeNode> {
+    pub(super) fn node_in_tree(&self, id: &str) -> AppResult<TreeNode> {
         find(&self.tree()?, id).ok_or_else(gone)
     }
 
@@ -264,7 +304,7 @@ impl Library {
     }
 
     /// The directory a container's children live in; Unsorted's is the root.
-    fn dir_of(&self, parent: Option<&NodeRow>) -> PathBuf {
+    pub(super) fn dir_of(&self, parent: Option<&NodeRow>) -> PathBuf {
         parent.map_or_else(|| self.root.clone(), |p| self.abs(p))
     }
 
@@ -524,6 +564,53 @@ impl Library {
         self.node_in_tree(&new_id)
     }
 
+    /// Writes a new document from `markdown`, titled `title`. It keeps `id` if
+    /// one is given and no node has it yet; otherwise it gets a new id.
+    pub fn doc_insert(
+        &self,
+        place: Place<'_>,
+        title: &str,
+        markdown: &str,
+        id: Option<&str>,
+    ) -> AppResult<TreeNode> {
+        let new_id = self.mutate(|lib, st| {
+            let (parent, after) = match place {
+                Place::After(near) => match st.index.node(near)?.filter(|n| n.trashed_at.is_none())
+                {
+                    Some(row) => {
+                        let pid = row.parent_id.clone().unwrap_or_else(|| UNSORTED_ID.into());
+                        (
+                            lib.container(st, &pid).ok().flatten(),
+                            Some(near.to_string()),
+                        )
+                    }
+                    None => (None, None),
+                },
+                Place::In(pid) => (lib.container(st, pid).ok().flatten(), None),
+            };
+            let taken = |i: &str| st.index.node(i).map(|n| n.is_some());
+            let new_id = match id {
+                Some(i) if scan::valid_id(i) && !taken(i)? => i.to_string(),
+                _ => Uuid::new_v4().to_string(),
+            };
+            let (base, ext) = base_for(Kind::Document, title)?;
+            let dir = lib.dir_of(parent.as_ref());
+            let dest = dir.join(names::unique_name(&dir, &base, ext));
+            let out = frontmatter::set_title(&frontmatter::set_id(markdown, &new_id), title);
+            safe_write(&dest, out.as_bytes())?;
+            if let Some(p) = &parent {
+                let mut order = lib.child_ids(st, &p.id)?;
+                let at = after
+                    .and_then(|a| order.iter().position(|c| *c == a))
+                    .map_or(order.len(), |i| i + 1);
+                order.insert(at, new_id.clone());
+                lib.write_order(p, &order)?;
+            }
+            Ok(new_id)
+        })?;
+        self.node_in_tree(&new_id)
+    }
+
     /// Moves a node to `.wop/trash/<timestamp>__<id>/` (spec §4.3).
     pub fn node_trash(&self, id: &str, now: DateTime<Utc>) -> AppResult<()> {
         if id == UNSORTED_ID {
@@ -585,7 +672,7 @@ impl Library {
         out
     }
 
-    fn trash_entry(&self, id: &str) -> AppResult<(PathBuf, TrashFile)> {
+    pub(super) fn trash_entry(&self, id: &str) -> AppResult<(PathBuf, TrashFile)> {
         self.trash_entries()
             .into_iter()
             .find(|(_, info)| info.id == id)
@@ -602,6 +689,8 @@ impl Library {
         Ok(self
             .trash_entries()
             .into_iter()
+            // An entry whose item was deleted outside the app can't come back.
+            .filter(|(entry, _)| trash_item(entry).is_some())
             .map(|(_, info)| TrashItem {
                 name: names.get(info.id.as_str()).map_or_else(
                     || scan::stem(Path::new(&info.original_rel_path)),
@@ -620,11 +709,7 @@ impl Library {
         self.mutate(|lib, st| {
             let (entry, info) = lib.trash_entry(id)?;
             let kind = kind_from(&info.kind);
-            let item = fs::read_dir(&entry)?
-                .flatten()
-                .map(|e| e.path())
-                .find(|p| !hidden(&file_name(p)) && file_name(p) != TRASH_FILE)
-                .ok_or_else(gone)?;
+            let item = trash_item(&entry).ok_or_else(gone)?;
             let live_container = |pid: &str| -> AppResult<Option<NodeRow>> {
                 Ok(st
                     .index
@@ -686,18 +771,35 @@ impl Library {
 
     /// Deletes one trash entry for good.
     pub fn trash_delete(&self, id: &str) -> AppResult<()> {
-        self.mutate(|lib, _| {
+        self.mutate(|lib, st| {
             let (entry, _) = lib.trash_entry(id)?;
-            Ok(fs::remove_dir_all(entry)?)
+            lib.remove_entry(st, &entry)
         })
+    }
+
+    /// Deletes a trash entry and the version history of the documents in it
+    /// (Phase 3 §2.3), unless a live document has the same id.
+    fn remove_entry(&self, st: &State, entry: &Path) -> AppResult<()> {
+        let ids = super::history::doc_ids_under(entry);
+        fs::remove_dir_all(entry)?;
+        for id in ids {
+            let live = st.index.node(&id)?.is_some_and(|n| n.trashed_at.is_none());
+            if !live {
+                super::history::remove_doc(&self.root, &id)?;
+                st.index
+                    .conn
+                    .execute("DELETE FROM history WHERE doc_id = ?1", [&id])?;
+            }
+        }
+        Ok(())
     }
 
     /// Deletes everything in the Trash. Returns how many entries went.
     pub fn trash_empty(&self) -> AppResult<usize> {
-        self.mutate(|lib, _| {
+        self.mutate(|lib, st| {
             let entries = lib.trash_entries();
             for (entry, _) in &entries {
-                fs::remove_dir_all(entry)?;
+                lib.remove_entry(st, entry)?;
             }
             Ok(entries.len())
         })
@@ -718,9 +820,9 @@ impl Library {
         if old.is_empty() {
             return Ok(0);
         }
-        self.mutate(|_, _| {
+        self.mutate(|lib, st| {
             for entry in &old {
-                fs::remove_dir_all(entry)?;
+                lib.remove_entry(st, entry)?;
             }
             Ok(old.len())
         })
@@ -766,7 +868,7 @@ impl Library {
         })
     }
 
-    fn live(&self, st: &State, id: &str) -> AppResult<NodeRow> {
+    pub(super) fn live(&self, st: &State, id: &str) -> AppResult<NodeRow> {
         st.index
             .node(id)?
             .filter(|n| n.trashed_at.is_none())
@@ -774,7 +876,7 @@ impl Library {
     }
 
     /// A project or folder to put things in; `None` for Unsorted.
-    fn container(&self, st: &State, id: &str) -> AppResult<Option<NodeRow>> {
+    pub(super) fn container(&self, st: &State, id: &str) -> AppResult<Option<NodeRow>> {
         if id == UNSORTED_ID {
             return Ok(None);
         }
@@ -786,7 +888,7 @@ impl Library {
     }
 
     /// Ids of a parent's children, in the order the tree shows them.
-    fn child_ids(&self, st: &State, parent_id: &str) -> AppResult<Vec<String>> {
+    pub(super) fn child_ids(&self, st: &State, parent_id: &str) -> AppResult<Vec<String>> {
         let rows = st.index.nodes()?;
         let tree = build_tree(&rows);
         let kids = if parent_id.is_empty() {
@@ -799,7 +901,7 @@ impl Library {
         Ok(kids.into_iter().map(|n| n.id).collect())
     }
 
-    fn write_order(&self, parent: &NodeRow, order: &[String]) -> AppResult<()> {
+    pub(super) fn write_order(&self, parent: &NodeRow, order: &[String]) -> AppResult<()> {
         let dir = self.abs(parent);
         if parent.kind == Kind::Project {
             let path = dir.join(PROJECT_FILE);
@@ -1227,6 +1329,23 @@ mod tests {
             ["A", "B", "C", "Drafts"]
         );
         assert!(f.lib.trash_list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn trash_entries_whose_files_are_gone_are_not_listed() {
+        let f = fixture();
+        let (_, [_, b, c, _]) = sample(&f);
+        f.lib.node_trash(&b.id, now()).unwrap();
+        f.lib.node_trash(&c.id, now()).unwrap();
+        let entry = f
+            .root
+            .join(".wop/trash")
+            .join(format!("2026-11-28T09-30-00Z__{}", b.id));
+        fs::remove_file(entry.join("B.md")).unwrap();
+        let items = f.lib.trash_list().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, c.id);
+        assert!(f.lib.trash_restore(&b.id).is_err());
     }
 
     #[test]

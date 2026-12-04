@@ -35,6 +35,8 @@ export async function startThemeController(
     const palette = paletteById(choice.palette);
     resolved = resolveVariant(palette, choice.variant, windowTheme);
     applyTokens(deriveTokens(palette, resolved), style);
+    // Native controls (select menus, scrollbars) follow this, not the tokens.
+    style.setProperty("color-scheme", resolved);
     onRender?.(windowTheme, resolved);
   };
 

@@ -130,6 +130,14 @@ jobs:
           workspaces: src-tauri
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+      - name: Keyring and FAT hard-link tests (Phase 3 §10)
+        run: |
+          sudo apt-get install -y gnome-keyring dosfstools
+          truncate -s 32M "$RUNNER_TEMP/fat.img" && mkfs.vfat "$RUNNER_TEMP/fat.img"
+          mkdir -p "$RUNNER_TEMP/fat"
+          sudo mount -o loop,uid="$(id -u)",gid="$(id -g)" "$RUNNER_TEMP/fat.img" "$RUNNER_TEMP/fat"
+          WOP_FAT_DIR="$RUNNER_TEMP/fat" cargo test --manifest-path src-tauri/Cargo.toml --lib hardlinks_are_unsupported_on_fat
+          dbus-run-session -- sh -c 'echo -n ci | gnome-keyring-daemon --unlock --components=secrets --daemonize >/dev/null && cargo test --manifest-path src-tauri/Cargo.toml --lib secrets::tests::the_keyring_round_trips -- --ignored --exact'
       - name: Index rebuild budget (2,000 documents in under 3 s)
         run: pnpm test:budget
       - run: mkdir -p .ci-pass && touch .ci-pass/ok

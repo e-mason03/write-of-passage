@@ -151,7 +151,20 @@ Re-measure every budget from earlier phases on a reference machine (a mid-range 
 - **Dependencies:**
   - `.deb` and `.rpm` declare WebKitGTK 4.1, libsecret or a Secret Service provider (recommended, not required, because of the fallback) and the freedesktop notification daemon (recommended).
   - The AppImage bundles everything except the base system libraries.
-- **Uninstalling** never touches the library, the config or the backups. The user guide explains how to remove those manually.
+- **Uninstalling** through the package manager never touches the library, the config or the backups. Removing them is a choice in the app's own uninstall (§7.1); the user guide also explains how to remove them by hand.
+
+### 7.1 Uninstall from Settings
+
+Requested in the Phase 3 hands-on test (December 2026): uninstalling should be one easy step that keeps the user's work if they want it, and leaves nothing behind on the machine if they want that.
+
+- **Button:** "Uninstall Write of Passage…" at the bottom of Settings, with a red background (a destructive-action colour that still passes the contrast rules in Phase 0 §7.3 in every palette).
+- **Dialog:** asks "Are you sure you want to uninstall Write of Passage?", then "Do you want to remove your library and backups?" with keeping them as the default. The confirm button is red too.
+  - Removing the library needs a second, explicit confirmation that names the folder and its document count, because it can't be undone. Offer an export (Phase 3 `.zip`) first.
+  - Backups on a drive that isn't connected can't be removed; say so and list where they are.
+- **Always removed (no trace):** the program itself (`pkexec` running `apt remove` or `dnf remove` for the packages, which asks for the password once; deleting the file for an AppImage), the systemd units (Phase 3 §6), the config folder, the state folder (logs, backup status, restore scratch), the data folder (fallback backups, `secrets.age`), the keyring entry (Phase 3 §7), window state, caches, and anything desktop integration added (an AppImage's `.desktop` file and icons).
+- **Removed only if chosen:** the library folder and every library's backup folders (`wop-backup-<id>`) in the backup location.
+- **Order:** quit the app's own work first (stop the scheduler, release the locks), remove the user's files, then remove the program last, since the running binary does the cleanup. If removing the program fails or is cancelled, say what was already removed.
+- **Tests:** a run in a throwaway profile checks that nothing the app created is left under `$HOME` (or in the keyring) afterwards, with and without keeping the library.
 
 ## 8. User guide
 
@@ -211,6 +224,7 @@ The guide is in `docs/user-guide/`, written in Markdown and also built into a He
 4. Performance pass, soak test and crash drills.
 5. Updater (AppImage), the update notice for packages, and the signing keys in CI.
 6. Packaging: desktop entry, MIME type, icons, AppStream, dependencies and signing.
+   - Uninstall from Settings (§7.1).
 7. User guide and the in-app help window.
 8. Release checklist, QA matrix runs and RC process.
 9. 1.0 release.

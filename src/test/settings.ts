@@ -27,4 +27,14 @@ export const testSettings: Settings = {
   },
   tree_state: {},
   view: { show_word_counts: false, folder_count: "sum" },
+  backup: {
+    enabled: true,
+    location: null,
+    hourly: true,
+    daily_at: "03:00",
+    encrypt: false,
+    recipient: null,
+    systemd_timer: false,
+    nagged: false,
+  },
 };

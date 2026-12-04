@@ -7,6 +7,7 @@ import {
   isAppError,
   type AppError,
   type DocLoad,
+  type HistoryReason,
   type Ipc,
   type UnsavedMirror,
 } from "../lib/ipc";
@@ -145,16 +146,27 @@ export class DocSession {
     this.emit();
   }
 
-  /** Saves and forgets the current document. */
+  /** Saves and forgets the current document, with a `close` snapshot. */
   async close(): Promise<boolean> {
     if (!this.id) return true;
+    const id = this.id;
     const ok = this.conflict ? false : await this.autosaver.flush();
+    if (ok) await this.take("close", id);
     this.autosaver.dispose();
     this.autosaver = this.makeAutosaver();
     this.id = null;
     this.meta = emptyMeta;
     this.conflict = null;
     this.state = { kind: "saved" };
+    return ok;
+  }
+
+  /** Saves before the window closes, then takes a `close` snapshot. */
+  async flushForQuit(): Promise<boolean> {
+    if (!this.id) return true;
+    const id = this.id;
+    const ok = !this.conflict && (await this.autosaver.flush());
+    if (ok) await this.take("close", id);
     return ok;
   }
 
@@ -251,6 +263,10 @@ export class DocSession {
   /** Conflict: discard my changes and show the disk version. */
   async reload(): Promise<void> {
     if (!this.id) return;
+    await this.take("before-reload", this.id, null, {
+      meta: this.meta,
+      ast: this.body(),
+    });
     const spot = cursorSpot(this.editor);
     const disk = await this.deps.ipc.docLoad(this.id);
     this.show(disk);
@@ -261,11 +277,67 @@ export class DocSession {
   /** Conflict: overwrite the disk version with mine. */
   async keepMine(): Promise<boolean> {
     if (this.conflict?.kind !== "changed") return false;
+    if (this.id) await this.take("before-overwrite", this.id);
     this.baseHash = this.conflict.disk.hash;
     this.conflict = null;
     this.autosaver.resume();
     this.autosaver.changed();
     return this.autosaver.flush();
+  }
+
+  /**
+   * A version-history snapshot (Phase 3 §2.2). Failures are logged, never
+   * shown: a missed snapshot mustn't get in the way of writing.
+   */
+  private async take(
+    reason: HistoryReason,
+    id: string,
+    name?: string | null,
+    content?: { meta: Meta; ast: DocBody },
+  ): Promise<void> {
+    const args: Parameters<Ipc["historyTake"]> = [id, reason];
+    if (name !== undefined || content) args.push(name ?? null);
+    if (content) args.push(content);
+    try {
+      await this.deps.ipc.historyTake(...args);
+    } catch (e) {
+      void this.deps.ipc
+        .logFrontend?.("warn", `history snapshot failed: ${String(e)}`)
+        .catch(() => {});
+    }
+  }
+
+  /** "Save a version now": saves first so the snapshot has the latest text. */
+  async snapshot(reason: HistoryReason, name?: string): Promise<boolean> {
+    if (!this.id || this.conflict) return false;
+    const id = this.id;
+    if (!(await this.autosaver.flush())) return false;
+    await this.deps.ipc.historyTake(
+      ...((name === undefined
+        ? [id, reason]
+        : [id, reason, name]) as Parameters<Ipc["historyTake"]>),
+    );
+    return true;
+  }
+
+  /**
+   * "Restore this version": a `before-restore` snapshot, then the old content
+   * replaces the editor's as an ordinary edit, so undo works (spec §2.4).
+   */
+  async restoreVersion(ast: DocBody): Promise<boolean> {
+    if (!this.id || this.conflict) return false;
+    const id = this.id;
+    if (!(await this.autosaver.flush())) return false;
+    await this.take("before-restore", id);
+    if (id !== this.id) return false;
+    this.editor.commands.setContent(toProseMirror(ast), { emitUpdate: true });
+    this.changed();
+    return true;
+  }
+
+  /** The editor's plain text, for the history panel's word diff. */
+  currentText(): Promise<string> {
+    return this.deps.ipc.docPlainText(this.meta, this.body());
   }
 
   /** The two canonical Markdown texts, for the side-by-side diff. */

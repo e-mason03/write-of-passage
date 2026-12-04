@@ -165,7 +165,7 @@ A snapshot is deleted only when no tier keeps it. Both hourly and daily snapshot
 ## 4. Verification
 
 - **After every backup:** re-read each file written or linked in the new snapshot and compare it with its SHA-256 in the manifest. Run `PRAGMA integrity_check` on `index.sqlite`. Any mismatch marks the snapshot as failed: it's renamed to `…_FAILED`, kept for diagnosis, and excluded from rotation counts. The run is retried once.
-- **Weekly test restore:** copy the newest daily snapshot to a temporary directory, then:
+- **Weekly test restore:** copy the newest good unencrypted hourly or daily snapshot to a temporary directory (an unchanged library gets no daily snapshot, so dailies alone could be rare), then:
   1. Verify the manifest.
   2. Parse every `.md` file with the Phase 1 parser. It must not error.
   3. Open the index snapshot and compare its document count with the manifest's.
@@ -216,7 +216,7 @@ The restore screen is Settings → Backups → "Restore…".
 
 - **Turning it on** generates an `age` X25519 identity. Its public recipient (`age1…`) is stored in plain text as `backup.recipient` in settings, so encrypting never needs the secret store, and headless runs work without unlocking the keyring or the passphrase file. The identity itself is stored in the secrets module and shown once as a **recovery key**, which the user must confirm having saved: "Without this key your encrypted backups can't be read, even by you."
 - **Encrypted snapshots** are single archives, `<timestamp>_<kind>.tar.zst.age`, with `manifest.json` inside and a plain-text `<timestamp>_<kind>.tar.zst.age.sha256` next to them, holding the SHA-256 of the archive, for verification.
-- **Hard-link incrementals don't apply** to encrypted backups, so every run is a full archive. The default retention drops to 24 hourly, 7 daily, 4 weekly and 6 monthly, and the settings screen shows the expected disk use.
+- **Hard-link incrementals don't apply** to encrypted backups, so every run is a full archive. The default retention drops to 24 hourly, 7 daily, 4 weekly and 6 monthly for the archives, and the settings screen shows the expected disk use. Unencrypted snapshots already in the folder keep their own limits, so turning encryption on never prunes them early. Turning encryption off and on again reuses the stored identity, so earlier archives still open with it.
 - **Verification:** a headless run checks only the archive against its plain-text `.sha256` file. The full check (decrypt, check every file, `integrity_check`) runs the next time the app is open and the identity is available.
 - **Restore** asks for the recovery key if the identity isn't in the keychain, for example on a new machine.
 

@@ -17,6 +17,15 @@ pub enum ErrorCode {
     /// A tree operation that can't be done, such as moving a folder inside itself.
     NotAllowed,
     LinkInvalid,
+    /// The chosen backup folder can't be used (inside the library, not writable…).
+    BackupLocationInvalid,
+    /// A backup or restore couldn't be done.
+    BackupFailed,
+    /// An encrypted backup needs the recovery key.
+    BackupNeedsKey,
+    /// The secrets file needs its passphrase first.
+    SecretsLocked,
+    SecretsUnavailable,
     Io,
     Internal,
 }

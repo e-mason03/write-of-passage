@@ -1,11 +1,16 @@
+pub mod backup;
+pub mod backup_commands;
 pub mod commands;
 pub mod error;
+pub mod headless;
 pub mod library;
 pub mod logging;
 pub mod nav_guard;
+pub mod secrets;
 pub mod settings;
 pub mod storage;
 pub mod unsaved;
+pub mod webkit;
 
 use commands::AppState;
 use settings::SettingsStore;
@@ -20,10 +25,15 @@ pub fn run() {
         }
     });
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting");
+    if webkit::applied() {
+        tracing::info!("NVIDIA driver found; WebKit's DMA-BUF renderer is off");
+    }
 
     let settings_path = settings::default_path().expect("no config directory (is HOME set?)");
     let (store, warnings) =
         SettingsStore::load_or_init(settings_path).expect("settings folder isn't writable");
+
+    backup_commands::sync_timer(store.get());
 
     tauri::Builder::default()
         .plugin(nav_guard::plugin())
@@ -31,6 +41,10 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(AppState::new(store, warnings))
+        .setup(|app| {
+            backup_commands::init_secrets(app.handle());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::app_startup,
             commands::settings_get,
@@ -63,6 +77,29 @@ pub fn run() {
             commands::unsaved_discard,
             commands::search,
             commands::index_rebuild,
+            commands::history_list,
+            commands::history_version,
+            commands::history_take,
+            commands::history_restore_as_new,
+            commands::doc_plain_text,
+            backup_commands::backup_status,
+            backup_commands::backup_check_location,
+            backup_commands::backup_set_location,
+            backup_commands::backup_now,
+            backup_commands::backup_export_zip,
+            backup_commands::backup_list,
+            backup_commands::backup_open,
+            backup_commands::backup_close,
+            backup_commands::backup_restore_document,
+            backup_commands::backup_restore_project,
+            backup_commands::backup_restore_folder,
+            backup_commands::backup_restore_library,
+            backup_commands::backup_restore_into,
+            backup_commands::backup_timer_set,
+            backup_commands::backup_encryption_enable,
+            backup_commands::backup_encryption_disable,
+            backup_commands::secrets_status,
+            backup_commands::secrets_unlock,
             commands::log_frontend,
         ])
         .run(tauri::generate_context!())
