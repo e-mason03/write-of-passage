@@ -166,7 +166,7 @@ pub fn status_lock(dir: &Path, library_id: &str) -> io::Result<Option<File>> {
 /// An exclusive lock on `path`, retried until `wait` runs out. A forked
 /// child can hold a copy of a just-released lock until it execs, so even a
 /// short wait matters.
-fn lock_file(path: &Path, wait: std::time::Duration) -> io::Result<Option<File>> {
+pub(crate) fn lock_file(path: &Path, wait: std::time::Duration) -> io::Result<Option<File>> {
     let f = File::options()
         .create(true)
         .truncate(false)

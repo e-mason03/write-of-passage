@@ -31,6 +31,20 @@ pub enum FolderState {
     Library,
 }
 
+pub const APP_LOCK: &str = "app.lock";
+
+/// Held while the app has the library open, so a second running copy can't
+/// open it too (Phase 4 spec §7). Waits `wait` for a copy that's closing.
+pub fn lock(root: &Path, wait: std::time::Duration) -> AppResult<std::fs::File> {
+    std::fs::create_dir_all(root.join(MARKER_DIR))?;
+    crate::backup::run::lock_file(&root.join(MARKER_DIR).join(APP_LOCK), wait)?.ok_or_else(|| {
+        AppError::new(
+            ErrorCode::LibraryInUse,
+            "This library is already open in another Write of Passage window.",
+        )
+    })
+}
+
 pub fn marker_path(root: &Path) -> PathBuf {
     root.join(MARKER_DIR).join(MARKER_FILE)
 }
@@ -123,6 +137,19 @@ mod tests {
     fn write_marker(root: &Path, value: serde_json::Value) {
         fs::create_dir_all(root.join(MARKER_DIR)).unwrap();
         fs::write(marker_path(root), value.to_string()).unwrap();
+    }
+
+    #[test]
+    fn a_second_lock_on_an_open_library_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let wait = std::time::Duration::from_millis(50);
+        let first = lock(dir.path(), wait).unwrap();
+        assert_eq!(
+            lock(dir.path(), wait).unwrap_err().code,
+            ErrorCode::LibraryInUse
+        );
+        drop(first);
+        assert!(lock(dir.path(), wait).is_ok());
     }
 
     #[test]

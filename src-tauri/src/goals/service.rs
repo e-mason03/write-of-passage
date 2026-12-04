@@ -141,11 +141,18 @@ impl Goals {
         });
     }
 
+    /// Settings are saved for many reasons; the panel only hears of changes to these.
     pub fn set_rules(&self, rules: Rules) {
-        if let Ok(mut r) = self.rules.lock() {
-            *r = rules;
+        let changed = match self.rules.lock() {
+            Ok(mut r) if *r != rules => {
+                *r = rules;
+                true
+            }
+            _ => false,
+        };
+        if changed {
+            (self.notify)(Notice::Changed);
         }
-        (self.notify)(Notice::Changed);
     }
 
     pub fn set_reminder(&self, rule: ReminderRule) {
@@ -353,8 +360,8 @@ impl Goals {
             // Edits and entries are rare and deliberate: durable straight away.
             w.sync()?;
         }
+        // Catching up applies it and tells the panel.
         self.catch_up()?;
-        (self.notify)(Notice::Changed);
         Ok(event)
     }
 
@@ -625,6 +632,18 @@ mod tests {
         let s = f.goals.status(today()).unwrap();
         assert_eq!(s.goals[0].target, 2000.0);
         assert_eq!(s.goals[0].history[6].target, 1000.0);
+    }
+
+    #[test]
+    fn only_a_real_change_of_rules_tells_the_panel() {
+        let f = fixture();
+        f.goals.set_rules(Rules::default());
+        assert!(f.seen.lock().unwrap().is_empty());
+        f.goals.set_rules(Rules {
+            words_per_page: 300,
+            ..Rules::default()
+        });
+        assert_eq!(*f.seen.lock().unwrap(), vec![Notice::Changed]);
     }
 
     #[test]

@@ -12,7 +12,7 @@ pub const HISTORY: usize = 8;
 const ON_TRACK: f64 = 0.10;
 
 /// The settings evaluation depends on.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rules {
     pub week_start: Weekday,
     pub count_external_edits: bool,

@@ -467,8 +467,10 @@ pub async fn backup_restore_library(app: AppHandle) -> AppResult<LibraryInfo> {
     let ctx = context(&app, &state)?;
     let app2 = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        service::pre_restore(&ctx).map_err(failed)?;
         let state = app2.state::<AppState>();
+        // The pre-restore copy gets the last minute of writing too.
+        crate::goals_commands::flush(&state);
+        service::pre_restore(&ctx).map_err(failed)?;
         stop_library(&state)?;
         // A backup that was already running finishes first, and none starts
         // while the files are swapped.
