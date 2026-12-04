@@ -32,6 +32,17 @@ export interface EditorHooks {
   currentText: () => Promise<string>;
 }
 
+export interface NoticeAction {
+  label: string;
+  run: () => void;
+}
+
+export interface Notice {
+  text: string;
+  detail?: string;
+  action?: NoticeAction;
+}
+
 /** What the right-hand panel shows. */
 export type RightPanel = "goals" | "history";
 
@@ -55,10 +66,10 @@ export interface WorkspaceState {
   searchOpen: boolean;
   quickOpen: boolean;
   settings: {
-    tab: "appearance" | "editor" | "headings" | "backups";
+    tab: "appearance" | "editor" | "headings" | "backups" | "goals";
     projectId: string | null;
   } | null;
-  notice: { text: string; detail?: string } | null;
+  notice: Notice | null;
   status: EditorStatus | null;
   /** Unsaved changes from the last session, to put back in the editor. */
   restore: UnsavedMirror | null;
@@ -67,13 +78,15 @@ export interface WorkspaceState {
   undo: UndoStack;
   refresh: () => Promise<void>;
   open: (id: string | null, query?: string | null, focus?: boolean) => void;
-  notify: (text: string, detail?: string) => void;
+  /** A status-bar notice; one with an action stays up longer. */
+  notify: (text: string, detail?: string, action?: NoticeAction) => void;
   /** Version history in the right panel, or back to Goals (Ctrl+Shift+H). */
   toggleHistory: () => void;
   set: (patch: Partial<WorkspaceState>) => void;
 }
 
 const NOTICE_MS = 5000;
+const ACTION_NOTICE_MS = 15_000;
 
 export function createWorkspace(ipc: Ipc) {
   let noticeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -116,10 +129,21 @@ export function createWorkspace(ipc: Ipc) {
         openSeq: get().openSeq + 1,
         selectedId: id ?? get().selectedId,
       }),
-    notify: (text, detail) => {
+    notify: (text, detail, action) => {
       if (noticeTimer) clearTimeout(noticeTimer);
-      set({ notice: { text, detail } });
-      noticeTimer = setTimeout(() => set({ notice: null }), NOTICE_MS);
+      const used = action && {
+        label: action.label,
+        run: () => {
+          if (noticeTimer) clearTimeout(noticeTimer);
+          set({ notice: null });
+          action.run();
+        },
+      };
+      set({ notice: { text, detail, action: used } });
+      noticeTimer = setTimeout(
+        () => set({ notice: null }),
+        action ? ACTION_NOTICE_MS : NOTICE_MS,
+      );
     },
     toggleHistory: () =>
       set({

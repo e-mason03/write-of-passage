@@ -45,3 +45,29 @@ describe("workspace refresh", () => {
     expect(ws.getState().trash).toEqual([item]);
   });
 });
+
+describe("notices", () => {
+  it("keep a notice with an action up longer, and clear it when used", () => {
+    vi.useFakeTimers();
+    try {
+      const ws = createWorkspace({} as Ipc);
+      const run = vi.fn();
+      ws.getState().notify("Pasted 6,000 words.", undefined, {
+        label: "Don't count this paste",
+        run,
+      });
+      vi.advanceTimersByTime(6000);
+      expect(ws.getState().notice?.action?.label).toBe(
+        "Don't count this paste",
+      );
+      ws.getState().notice?.action?.run();
+      expect(run).toHaveBeenCalledOnce();
+      expect(ws.getState().notice).toBeNull();
+      ws.getState().notify("Plain");
+      vi.advanceTimersByTime(5000);
+      expect(ws.getState().notice).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

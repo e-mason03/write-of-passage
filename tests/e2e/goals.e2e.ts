@@ -1,0 +1,137 @@
+import { $, browser, expect } from "@wdio/globals";
+import fs from "node:fs";
+import path from "node:path";
+
+// Phase 4 end to end (spec §8): a goal, 50 words typed, progress within 3
+// seconds, and the same progress after quitting and relaunching.
+const home = process.env.WOP_E2E_HOME as string;
+const project = "Goal Test";
+const card = `li.goal-card[aria-label='Words · this week · ${project}']`;
+
+type Win = Window & {
+  __wopEditor: {
+    commands: {
+      focus: (p?: unknown) => boolean;
+      insertContent: (c: unknown) => boolean;
+    };
+  };
+};
+
+async function showGoals() {
+  await $("aside[aria-label='Projects']").waitForDisplayed();
+  const tab = $("button[aria-label='Show Goals panel']");
+  if (await tab.isExisting()) await tab.click();
+  await $("aside[aria-label='Goals']").waitForDisplayed();
+}
+
+const amount = () =>
+  $(`${card} .amount`)
+    .getText()
+    .catch(() => "");
+
+describe("Phase 4: goals", () => {
+  before(async () => {
+    const dir = path.join(home, "WriteOfPassage", project);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(dir, "Goal words.md"),
+      "---\nid: 5c9e3f40-0000-4000-8000-000000000005\ntitle: Goal words\n---\n\nStart.\n",
+    );
+    await showGoals();
+    await browser.waitUntil(() =>
+      browser.execute(
+        (p) => document.body.textContent?.includes(p) ?? false,
+        project,
+      ),
+    );
+  });
+
+  it("creates a goal for one project", async () => {
+    await $("button=+ New goal").click();
+    const dialog = $("div[role='dialog'][aria-label='New goal']");
+    await dialog.waitForDisplayed();
+    const target = $("input[aria-label='Target']");
+    await target.clearValue();
+    await target.setValue("100");
+    await dialog.$(`label=${project}`).click();
+    await dialog.$("button=Create goal").click();
+    await dialog.waitForExist({ reverse: true });
+    await $(card).waitForDisplayed();
+    await browser.waitUntil(async () => (await amount()) === "0 / 100");
+  });
+
+  it("counts 50 typed words within 3 seconds", async () => {
+    await browser.keys(["Control", "p"]);
+    await $("input[aria-label='Document title']").setValue("Goal words");
+    await browser.keys("Enter");
+    await browser.waitUntil(async () =>
+      (await $(".statusbar .save-state").getText()).startsWith("Saved"),
+    );
+    const fifty = Array.from({ length: 50 }, (_, i) => `word${i}`).join(" ");
+    await browser.execute((t) => {
+      const ed = (window as unknown as Win).__wopEditor;
+      ed.commands.focus("end");
+      ed.commands.insertContent(` ${t}`);
+    }, fifty);
+    await browser.waitUntil(async () => (await amount()) === "50 / 100", {
+      timeout: 3000,
+      interval: 100,
+      timeoutMsg: "progress didn't show the 50 words within 3 seconds",
+    });
+    await expect($(`${card} .pace`)).toHaveText(
+      expect.stringContaining("/day to go"),
+    );
+  });
+
+  it("keeps the progress after quitting and relaunching", async () => {
+    // Ctrl+Q closes normally, so the last minute's batch is written.
+    await browser.keys(["Control", "q"]).catch((e: unknown) => {
+      if (!/session (deleted|terminated)|invalid session id/i.test(String(e)))
+        throw e;
+    });
+    await browser.waitUntil(
+      async () => {
+        try {
+          await browser.getTitle();
+          return false;
+        } catch {
+          return true;
+        }
+      },
+      { timeout: 10_000, timeoutMsg: "the app didn't close" },
+    );
+    await browser.reloadSession().catch(() => browser.reloadSession());
+    await showGoals();
+    await browser.waitUntil(async () => (await amount()) === "50 / 100", {
+      timeoutMsg: "the progress was lost on restart",
+    });
+    const log = fs
+      .readdirSync(path.join(home, "WriteOfPassage", ".wop", "log"))
+      .filter((f) => f.endsWith(".jsonl"));
+    expect(log).toHaveLength(1);
+  });
+
+  it("records and revokes a manual word adjustment", async () => {
+    await $("button=Add entry ▾").click();
+    await $("li[role='menuitem']=Adjust words…").click();
+    const dialog = $("div[role='dialog'][aria-label='Adjust words']");
+    await dialog.waitForDisplayed();
+    await $("input[aria-label='Words to add or take away']").setValue("-20");
+    await dialog.$(`label=${project}`).click();
+    await dialog.$("button=Add entry").click();
+    await dialog.waitForExist({ reverse: true });
+    await browser.waitUntil(async () => (await amount()) === "30 / 100");
+
+    await $("button=Settings").click();
+    await $("button[role='tab']=Goals").click();
+    const entries = $("ul[aria-label='Manual entries']");
+    await entries.waitForDisplayed();
+    await expect(entries).toHaveText(expect.stringContaining("−20 words"));
+    await entries.$("button=Delete").click();
+    await $("div[role='dialog'][aria-label='Delete entry']")
+      .$("button=Delete")
+      .click();
+    await browser.waitUntil(async () => (await amount()) === "50 / 100");
+    await browser.keys("Escape");
+  });
+});

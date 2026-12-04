@@ -1,0 +1,200 @@
+.goals {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 12px;
+}
+.writing-streak {
+  margin: 0;
+  font-weight: 600;
+}
+.goals-empty p {
+  margin: 0 0 6px;
+}
+.goals-empty .row,
+.goals-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.goals-actions {
+  justify-content: space-between;
+}
+.goal-cards {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.goal-card {
+  border: 1px solid var(--wop-border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  background: var(--wop-surface-2);
+}
+.goal-card.archived {
+  opacity: 0.7;
+}
+.goal-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.goal-title {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: none;
+  border: none;
+  padding: 0;
+  font-weight: 600;
+  color: var(--wop-text);
+}
+.goal-menu {
+  flex: none;
+  padding: 0 6px;
+  background: none;
+  border: none;
+  color: var(--wop-text-muted);
+}
+.goal-bar {
+  height: 8px;
+  margin: 6px 0 4px;
+  border-radius: 4px;
+  background: var(--wop-surface);
+  border: 1px solid var(--wop-border);
+  overflow: hidden;
+}
+.goal-bar span {
+  display: block;
+  height: 100%;
+  background: var(--wop-fill);
+  transition: width 0.3s ease;
+}
+.goal-card.met .goal-bar span {
+  background: var(--wop-highlight);
+}
+.goal-numbers {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+  margin: 0;
+  font-size: 0.9em;
+}
+.goal-numbers .amount {
+  font-variant-numeric: tabular-nums;
+}
+.goal-numbers .pace {
+  color: var(--wop-text-muted);
+}
+
+/* History chart: one series, so no legend; the card title names it. */
+.goal-chart {
+  margin-top: 8px;
+}
+.goal-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.goal-chart .baseline {
+  stroke: var(--wop-border);
+  stroke-width: 1;
+}
+.goal-chart .bar path {
+  fill: var(--wop-fill);
+  opacity: 0.55;
+}
+.goal-chart .bar.current path {
+  opacity: 1;
+}
+.goal-chart .bar.met path {
+  fill: var(--wop-highlight);
+}
+.goal-chart .bar.active path {
+  opacity: 0.85;
+}
+.goal-chart .bar.current.active path {
+  opacity: 1;
+  filter: brightness(1.1);
+}
+.goal-chart .hit {
+  fill: transparent;
+}
+.goal-chart .bar:focus {
+  outline: none;
+}
+.goal-chart .bar:focus-visible .hit {
+  stroke: var(--wop-focus);
+  stroke-width: 2;
+}
+.goal-chart .target {
+  stroke: var(--wop-text-muted);
+  stroke-width: 1.5;
+  stroke-dasharray: 3 2;
+}
+.goal-chart text {
+  fill: var(--wop-text);
+  font-size: 10px;
+  text-anchor: middle;
+  font-variant-numeric: tabular-nums;
+}
+.goal-chart-readout {
+  margin: 2px 0 0;
+  font-size: 0.85em;
+  min-height: 1.3em;
+}
+
+/* Goal editor */
+.goal-editor fieldset {
+  border: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+.goal-editor legend {
+  font-weight: 600;
+  margin-bottom: 2px;
+}
+.goal-scope {
+  max-height: 10em;
+  overflow: auto;
+}
+.goal-editor .help {
+  display: inline-block;
+  width: 1.2em;
+  border-radius: 50%;
+  border: 1px solid var(--wop-border);
+  text-align: center;
+  font-size: 0.8em;
+  cursor: help;
+}
+.goal-preview {
+  margin: 4px 0 8px;
+}
+.goal-entries {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.goal-entries li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--wop-border);
+}
+.goal-entries li span:first-child {
+  flex: 1;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

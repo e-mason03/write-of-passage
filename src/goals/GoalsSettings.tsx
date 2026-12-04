@@ -1,0 +1,179 @@
+// Settings → Goals (Phase 4 §3, §5, §6), with the manual entries list.
+import { useCallback, useEffect, useState } from "react";
+import { ConfirmDialog } from "../app/Dialogs";
+import { onEvent } from "../lib/events";
+import { ipc, toAppError, type GoalEntry, type Weekday } from "../lib/ipc";
+import { useSettings } from "../settings/context";
+import { formatCount } from "./model";
+import { useProjects } from "./useGoals";
+import "./goals.css";
+
+const DAYS: Weekday[] = [
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+  "sunday",
+];
+
+export function GoalsSettings() {
+  const goals = useSettings((s) => s.settings.goals);
+  const update = useSettings((s) => s.update);
+  const error = useSettings((s) => s.error);
+  const { names } = useProjects();
+  const [entries, setEntries] = useState<GoalEntry[]>([]);
+  const [revoking, setRevoking] = useState<GoalEntry | null>(null);
+  const [entryError, setEntryError] = useState<string | null>(null);
+
+  const reload = useCallback(() => {
+    ipc
+      .goalsEntries()
+      .then(setEntries)
+      .catch((e) => setEntryError(toAppError(e).message));
+  }, []);
+  useEffect(() => {
+    reload();
+    return onEvent("goals://changed", reload);
+  }, [reload]);
+
+  const check = (
+    key: "count_external_edits" | "count_drafts",
+    label: string,
+  ) => (
+    <label className="check">
+      <input
+        type="checkbox"
+        checked={goals[key]}
+        onChange={(e) => void update({ goals: { [key]: e.target.checked } })}
+      />{" "}
+      {label}
+    </label>
+  );
+
+  return (
+    <section aria-labelledby="goals-heading">
+      <h3 id="goals-heading">Weeks</h3>
+      <fieldset className="goal-days">
+        <legend>Weeks start on</legend>
+        {DAYS.map((d) => (
+          <label key={d} className="check">
+            <input
+              type="radio"
+              name="week-start"
+              checked={goals.week_start === d}
+              onChange={() => void update({ goals: { week_start: d } })}
+            />{" "}
+            {d[0].toUpperCase() + d.slice(1)}
+          </label>
+        ))}
+      </fieldset>
+
+      <h3>Counting</h3>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={goals.default_count_mode === "gross"}
+          onChange={(e) =>
+            void update({
+              goals: { default_count_mode: e.target.checked ? "gross" : "net" },
+            })
+          }
+        />{" "}
+        New goals count only new words (gross), not deletions
+      </label>
+      {check(
+        "count_external_edits",
+        "Count edits made in other apps while the library is open",
+      )}
+      {check("count_drafts", "Count publishing as a draft as a publication")}
+      <label>
+        Words for a day to count toward the writing streak{" "}
+        <input
+          type="number"
+          min={1}
+          max={100000}
+          value={goals.daily_streak_threshold}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (Number.isInteger(v) && v >= 1 && v <= 100000)
+              void update({ goals: { daily_streak_threshold: v } });
+          }}
+        />
+      </label>
+
+      <h3>Reminder</h3>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={goals.reminder.enabled}
+          onChange={(e) =>
+            void update({ goals: { reminder: { enabled: e.target.checked } } })
+          }
+        />{" "}
+        Remind me at the end of the day if I haven't written or I'm behind on a
+        weekly goal
+      </label>
+      <label>
+        At{" "}
+        <input
+          type="time"
+          value={goals.reminder.time}
+          disabled={!goals.reminder.enabled}
+          onChange={(e) =>
+            e.target.value &&
+            void update({ goals: { reminder: { time: e.target.value } } })
+          }
+        />
+      </label>
+      <p className="muted">
+        Reminders only appear while Write of Passage is open.
+      </p>
+
+      <h3>Entries</h3>
+      <p className="muted">
+        Word adjustments and publications you recorded by hand.
+      </p>
+      {entries.length === 0 ? (
+        <p className="muted">No entries yet.</p>
+      ) : (
+        <ul className="goal-entries" aria-label="Manual entries">
+          {entries.map((e) => (
+            <li key={e.id}>
+              <span>
+                {e.date} · {names[e.project_id] ?? "A deleted project"} ·{" "}
+                {e.kind === "words"
+                  ? `${(e.delta ?? 0) > 0 ? "+" : ""}${formatCount(e.delta ?? 0)} words`
+                  : `Published “${e.title ?? ""}”`}
+                {e.note && <span className="muted"> · {e.note}</span>}
+              </span>
+              <button onClick={() => setRevoking(e)}>Delete</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {(error || entryError) && (
+        <p className="field-error" role="alert">
+          {error?.message ?? entryError}
+        </p>
+      )}
+      {revoking && (
+        <ConfirmDialog
+          title="Delete entry"
+          message="Delete this entry? Your goals will no longer count it."
+          confirm="Delete"
+          onConfirm={() => {
+            const id = revoking.id;
+            setRevoking(null);
+            ipc
+              .goalsRevoke(id)
+              .then(reload)
+              .catch((err) => setEntryError(toAppError(err).message));
+          }}
+          onCancel={() => setRevoking(null)}
+        />
+      )}
+    </section>
+  );
+}

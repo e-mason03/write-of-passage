@@ -75,6 +75,7 @@ export const config: WebdriverIO.Config = {
     "./tree-and-focus.e2e.ts",
     "./performance.e2e.ts",
     "./backups.e2e.ts",
+    "./goals.e2e.ts",
     // Closes the app, so it goes last.
     "./quit.e2e.ts",
   ],
