@@ -2,6 +2,7 @@ pub mod backup;
 pub mod backup_commands;
 pub mod commands;
 pub mod error;
+pub mod goals;
 pub mod headless;
 pub mod library;
 pub mod logging;

@@ -1,0 +1,17 @@
+{
+  "note": "Created Thursday: Monday's 500 words count, so the goal is met. Last week's 5,000 came before the goal existed, so the streak is only this week.",
+  "today": "2026-11-27",
+  "expect": {
+    "goals": {
+      "g": {
+        "progress": 500,
+        "met": true,
+        "streak": 1,
+        "period": {
+          "start": "2026-11-23",
+          "end": "2026-11-29"
+        }
+      }
+    }
+  }
+}

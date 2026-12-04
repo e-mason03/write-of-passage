@@ -1,0 +1,12 @@
+{
+  "note": "Threshold 200 words added (gross, all projects). Today 100+150=250 counts, Thursday 260 counts, Wednesday 199 breaks it: 2.",
+  "today": "2026-11-27",
+  "rules": {
+    "daily_streak_threshold": 200
+  },
+  "expect": {
+    "writing_streak": 2,
+    "written_today": 250,
+    "goal_ids": []
+  }
+}

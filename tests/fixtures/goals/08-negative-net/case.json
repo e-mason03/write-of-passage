@@ -1,0 +1,16 @@
+{
+  "note": "Deleting more than was written: −300 is kept as is. Getting back to the target takes 1000 − (−300) = 1300 net words, 433.33 a day over Fri–Sun; only the bar stops at 0.",
+  "today": "2026-11-27",
+  "expect": {
+    "goals": {
+      "g": {
+        "progress": -300,
+        "remaining": 1300,
+        "pace": "behind",
+        "met": false,
+        "per_day_needed": 433.3333333333333,
+        "streak": 0
+      }
+    }
+  }
+}

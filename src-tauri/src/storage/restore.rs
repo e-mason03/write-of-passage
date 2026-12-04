@@ -132,8 +132,8 @@ impl Library {
     }
 
     /// A document, restored over the current one after a `before-restore`
-    /// snapshot. The rescan reports it as an outside edit, so it counts
-    /// toward goals and the editor reloads it.
+    /// snapshot. The rescan reports it as changed on disk, so the editor
+    /// reloads it; for goals it counts as an edit (Phase 4 §2.2).
     pub fn restore_doc_replace(
         &self,
         snap_lib: &Path,
@@ -153,6 +153,7 @@ impl Library {
         self.history_take(&id, Reason::BeforeRestore, None, None, now)?;
         self.mutate(|lib, st| {
             let row = lib.live(st, &id)?;
+            st.scan_source = super::hooks::Source::Editor;
             safe_write(
                 &lib.root.join(&row.rel_path),
                 frontmatter::set_id(&md, &id).as_bytes(),
@@ -452,6 +453,52 @@ mod tests {
 
     fn body(root: &Path, rel: &str) -> String {
         fs::read_to_string(root.join(rel)).unwrap()
+    }
+
+    #[test]
+    fn replacing_a_document_counts_as_an_edit_and_copies_and_projects_dont() {
+        use crate::storage::hooks::{Activity, Source};
+        let f = fixture();
+        fs::write(
+            f.root.join("Essays/On Walking.md"),
+            format!("---\nid: {DOC}\ntitle: On Walking\n---\n\nNew words written later\n"),
+        )
+        .unwrap();
+        f.lib.refresh().unwrap();
+        let seen: Arc<std::sync::Mutex<Vec<(String, String, Source)>>> = Arc::default();
+        let sink = seen.clone();
+        f.lib.set_activity_sink(Some(Arc::new(move |a: &Activity| {
+            sink.lock()
+                .unwrap()
+                .push((a.old_text.into(), a.new_text.into(), a.source))
+        })));
+        f.lib
+            .restore_doc_replace(f.snap.path(), "Essays/On Walking.md", Utc::now())
+            .unwrap();
+        assert_eq!(
+            seen.lock().unwrap().clone(),
+            vec![(
+                "New words written later".to_string(),
+                "Old words".to_string(),
+                Source::Editor
+            )]
+        );
+        seen.lock().unwrap().clear();
+        f.lib
+            .restore_doc_copy(f.snap.path(), "Essays/On Walking.md", Utc::now())
+            .unwrap();
+        f.lib
+            .restore_project_copy(f.snap.path(), "Essays", Utc::now())
+            .unwrap();
+        f.lib
+            .restore_project_replace(f.snap.path(), "Essays", Utc::now())
+            .unwrap();
+        f.lib.refresh().unwrap();
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "{:?}",
+            seen.lock().unwrap()
+        );
     }
 
     #[test]

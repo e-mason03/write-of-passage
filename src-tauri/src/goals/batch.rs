@@ -1,0 +1,251 @@
+//! Combines `words` events per document for up to a minute, so autosave every
+//! 2 seconds doesn't write thousands of lines (Phase 4 spec §2.3).
+
+use super::event::{Body, Source};
+use chrono::{DateTime, NaiveDate, Utc};
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+pub const WINDOW: Duration = Duration::from_secs(60);
+
+/// When something happened: the instant, and the local date and zone then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stamp {
+    pub ts: DateTime<Utc>,
+    pub date: NaiveDate,
+    pub tz: String,
+}
+
+impl Stamp {
+    /// Now, in the system's zone at this moment (spec §7: recomputed per event).
+    pub fn now() -> Stamp {
+        let local = chrono::Local::now();
+        Stamp {
+            ts: local.with_timezone(&Utc),
+            date: local.date_naive(),
+            tz: iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".into()),
+        }
+    }
+
+    pub fn ts_string(&self) -> String {
+        self.ts.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    pub doc: String,
+    pub project: String,
+    pub added: u32,
+    pub removed: u32,
+    pub source: Source,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pending {
+    pub change: Change,
+    pub stamp: Stamp,
+    started: Instant,
+}
+
+impl Pending {
+    pub fn body(&self) -> Body {
+        Body::Words {
+            date: self.stamp.date.to_string(),
+            tz: self.stamp.tz.clone(),
+            doc: self.change.doc.clone(),
+            project: self.change.project.clone(),
+            added: self.change.added,
+            removed: self.change.removed,
+            source: self.change.source,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Batcher {
+    pending: HashMap<String, Pending>,
+}
+
+impl Batcher {
+    /// Adds a change. Returns the document's earlier batch if this one can't
+    /// join it: a new local date, project or source.
+    pub fn add(&mut self, change: Change, stamp: Stamp, now: Instant) -> Option<Pending> {
+        let mut done = None;
+        if let Some(p) = self.pending.get_mut(&change.doc) {
+            let joins = p.stamp.date == stamp.date
+                && p.change.project == change.project
+                && p.change.source == change.source;
+            if joins {
+                p.change.added += change.added;
+                p.change.removed += change.removed;
+                p.stamp.ts = p.stamp.ts.max(stamp.ts);
+                p.stamp.tz = stamp.tz;
+                return None;
+            }
+            done = self.pending.remove(&change.doc);
+        }
+        self.pending.insert(
+            change.doc.clone(),
+            Pending {
+                change,
+                stamp,
+                started: now,
+            },
+        );
+        done
+    }
+
+    /// Batches at least `WINDOW` old, oldest first.
+    pub fn due(&mut self, now: Instant) -> Vec<Pending> {
+        let ids: Vec<String> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| now.saturating_duration_since(p.started) >= WINDOW)
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut out: Vec<Pending> = ids
+            .iter()
+            .filter_map(|id| self.pending.remove(id))
+            .collect();
+        out.sort_by_key(|p| p.stamp.ts);
+        out
+    }
+
+    pub fn drain(&mut self) -> Vec<Pending> {
+        let mut out: Vec<Pending> = self.pending.drain().map(|(_, p)| p).collect();
+        out.sort_by_key(|p| p.stamp.ts);
+        out
+    }
+
+    /// What's waiting, so progress can include it before it's written.
+    pub fn pending(&self) -> impl Iterator<Item = &Pending> {
+        self.pending.values()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+    use chrono_tz::Tz;
+
+    /// A stamp for a wall-clock time in `tz`, as the app would record it there.
+    pub fn stamp_in(tz: Tz, local: &str) -> Stamp {
+        let naive = chrono::NaiveDateTime::parse_from_str(local, "%Y-%m-%d %H:%M:%S").unwrap();
+        let at = tz.from_local_datetime(&naive).single().unwrap();
+        Stamp {
+            ts: at.with_timezone(&Utc),
+            date: at.date_naive(),
+            tz: tz.name().to_string(),
+        }
+    }
+
+    fn change(doc: &str, added: u32, removed: u32) -> Change {
+        Change {
+            doc: doc.into(),
+            project: "p".into(),
+            added,
+            removed,
+            source: Source::Editor,
+        }
+    }
+
+    const CHI: Tz = chrono_tz::America::Chicago;
+
+    #[test]
+    fn saves_within_a_minute_combine() {
+        let mut b = Batcher::default();
+        let t0 = Instant::now();
+        assert!(
+            b.add(change("d", 10, 1), stamp_in(CHI, "2026-11-27 10:00:00"), t0)
+                .is_none()
+        );
+        assert!(
+            b.add(
+                change("d", 5, 2),
+                stamp_in(CHI, "2026-11-27 10:00:30"),
+                t0 + Duration::from_secs(30)
+            )
+            .is_none()
+        );
+        assert!(b.due(t0 + Duration::from_secs(59)).is_empty());
+        let out = b.due(t0 + WINDOW);
+        assert_eq!(out.len(), 1);
+        assert_eq!((out[0].change.added, out[0].change.removed), (15, 3));
+        // The latest time is kept.
+        assert_eq!(out[0].stamp, stamp_in(CHI, "2026-11-27 10:00:30"));
+        assert!(b.drain().is_empty());
+    }
+
+    #[test]
+    fn documents_batch_separately() {
+        let mut b = Batcher::default();
+        let t0 = Instant::now();
+        b.add(change("a", 1, 0), stamp_in(CHI, "2026-11-27 10:00:00"), t0);
+        b.add(change("b", 2, 0), stamp_in(CHI, "2026-11-27 10:00:01"), t0);
+        assert_eq!(b.drain().len(), 2);
+    }
+
+    #[test]
+    fn a_midnight_inside_the_window_splits_the_batch() {
+        let mut b = Batcher::default();
+        let t0 = Instant::now();
+        b.add(change("d", 10, 0), stamp_in(CHI, "2026-11-27 23:59:40"), t0);
+        let before = b
+            .add(
+                change("d", 7, 0),
+                stamp_in(CHI, "2026-11-28 00:00:10"),
+                t0 + Duration::from_secs(30),
+            )
+            .expect("the first batch is closed");
+        assert_eq!(
+            before.body(),
+            Body::Words {
+                date: "2026-11-27".into(),
+                tz: "America/Chicago".into(),
+                doc: "d".into(),
+                project: "p".into(),
+                added: 10,
+                removed: 0,
+                source: Source::Editor,
+            }
+        );
+        let after = b.drain();
+        assert_eq!(after[0].stamp.date.to_string(), "2026-11-28");
+        assert_eq!(after[0].change.added, 7);
+    }
+
+    #[test]
+    fn a_move_to_another_project_or_source_splits_the_batch() {
+        let mut b = Batcher::default();
+        let t0 = Instant::now();
+        let s = stamp_in(CHI, "2026-11-27 10:00:00");
+        b.add(change("d", 1, 0), s.clone(), t0);
+        let moved = Change {
+            project: "q".into(),
+            ..change("d", 2, 0)
+        };
+        assert!(b.add(moved, s.clone(), t0).is_some());
+        let outside = Change {
+            source: Source::External,
+            ..change("d", 3, 0)
+        };
+        assert!(b.add(outside, s, t0).is_some());
+    }
+
+    #[test]
+    fn a_date_follows_the_zone_it_was_recorded_in() {
+        // 22:30 in Chicago is already the next day in Berlin.
+        let chi = stamp_in(CHI, "2026-11-27 22:30:00");
+        assert_eq!(chi.date.to_string(), "2026-11-27");
+        let ber = Stamp {
+            date: chi
+                .ts
+                .with_timezone(&chrono_tz::Europe::Berlin)
+                .date_naive(),
+            ..chi.clone()
+        };
+        assert_eq!(ber.date.to_string(), "2026-11-28");
+    }
+}

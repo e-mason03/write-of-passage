@@ -1,0 +1,13 @@
+{
+  "note": "July and August met, September missed (50), October met, November met: October plus the current month gives 2.",
+  "today": "2026-11-27",
+  "expect": {
+    "goals": {
+      "m": {
+        "progress": 120,
+        "met": true,
+        "streak": 2
+      }
+    }
+  }
+}

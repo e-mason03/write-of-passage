@@ -1,0 +1,5 @@
+{"v":1,"id":"00000000-0000-4000-8000-000000000077","type":"goal_set","ts":"2026-11-01T00:00:00Z","goal":{"id":"w","metric":"words","period":"week","target":1000,"scope":{"kind":"all"},"count_mode":"net","target_changes":[],"created":"2026-11-01T00:00:00Z","archived":null}}
+{"v":1,"id":"torn","type":"words","ts":"2026-11-24T
+{"v":1,"id":"00000000-0000-4000-8000-000000000078","type":"words","ts":"2026-11-24T12:00:00Z","date":"2026-11-24","tz":"UTC","doc":"d1","project":"aaaaaaaa-0000-4000-8000-00000000000a","added":40,"removed":0,"source":"editor"}
+{"v":9,"id":"x","type":"future_thing","ts":"2026-11-24T00:00:00Z"}
+{"v":1,"id":"00000000-0000-4000-8000-000000000079","type":"words","ts":"2026-11-25T12:00:00Z","date":"2026-11-25","tz":"UTC","doc":"d1","project":"aaaaaaaa-0000-4000-8000-00000000000a","added":2,"removed":0,"source":"editor"}

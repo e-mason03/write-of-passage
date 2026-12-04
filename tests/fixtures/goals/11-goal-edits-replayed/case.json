@@ -1,0 +1,17 @@
+{
+  "note": "g1: device-a's edit on 2 Nov is the latest (500). g2 was deleted, so device-b's later edit doesn't bring it back. g3 is archived but listed.",
+  "today": "2026-11-27",
+  "expect": {
+    "goal_ids": ["g1", "g3"],
+    "goals": {
+      "g1": {
+        "target": 500
+      },
+      "g3": {
+        "goal": {
+          "archived": "2026-11-05T00:00:00Z"
+        }
+      }
+    }
+  }
+}

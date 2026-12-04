@@ -1,0 +1,13 @@
+{
+  "note": "By default the outside edit counts: 100 + 400; today has 400 words, so the streak is 2.",
+  "today": "2026-11-27",
+  "expect": {
+    "writing_streak": 2,
+    "written_today": 400,
+    "goals": {
+      "w": {
+        "progress": 500
+      }
+    }
+  }
+}

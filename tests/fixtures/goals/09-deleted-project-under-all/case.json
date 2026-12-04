@@ -1,0 +1,14 @@
+{
+  "note": "The first project is gone from the library; its 70 words still count library-wide.",
+  "today": "2026-11-27",
+  "expect": {
+    "goals": {
+      "all": {
+        "progress": 100
+      },
+      "a": {
+        "progress": 30
+      }
+    }
+  }
+}

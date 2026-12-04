@@ -1,0 +1,3 @@
+{"v":1,"id":"00000000-0000-4000-8000-000000000074","type":"goal_set","ts":"2026-11-01T00:00:00Z","goal":{"id":"pg","metric":"pages","period":"week","target":10,"scope":{"kind":"all"},"count_mode":"gross","target_changes":[],"created":"2026-11-01T00:00:00Z","archived":null}}
+{"v":1,"id":"00000000-0000-4000-8000-000000000075","type":"words","ts":"2026-11-22T12:00:00Z","date":"2026-11-22","tz":"UTC","doc":"d1","project":"aaaaaaaa-0000-4000-8000-00000000000a","added":1000,"removed":900,"source":"editor"}
+{"v":1,"id":"00000000-0000-4000-8000-000000000076","type":"words","ts":"2026-11-27T12:00:00Z","date":"2026-11-27","tz":"UTC","doc":"d1","project":"aaaaaaaa-0000-4000-8000-00000000000a","added":550,"removed":100,"source":"editor"}

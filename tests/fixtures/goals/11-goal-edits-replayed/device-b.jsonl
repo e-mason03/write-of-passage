@@ -1,0 +1,2 @@
+{"v":1,"id":"00000000-0000-4000-8000-000000000064","type":"goal_set","ts":"2026-11-01T12:00:00Z","goal":{"id":"g1","metric":"words","period":"week","target":300,"scope":{"kind":"all"},"count_mode":"net","target_changes":[],"created":"2026-01-01T00:00:00Z","archived":null}}
+{"v":1,"id":"00000000-0000-4000-8000-000000000065","type":"goal_set","ts":"2026-11-04T00:00:00Z","goal":{"id":"g2","metric":"words","period":"month","target":999,"scope":{"kind":"all"},"count_mode":"net","target_changes":[],"created":"2026-01-01T00:00:00Z","archived":null}}

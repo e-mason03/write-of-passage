@@ -2,9 +2,10 @@
 //! (Phase 1 spec §7, §9).
 
 use super::ast::{DocBody, Document, Meta};
+use super::hooks::{Activity, ActivitySink, Source};
 use super::index::{DocText, Fresh, Index, Kind, NodeRow, SearchHit};
 use super::scan::{self, FolderFile, ProjectFile, UNSORTED_ID};
-use super::{hooks, names, parse, safe_write, serialize, wordcount};
+use super::{names, parse, safe_write, serialize, wordcount};
 use crate::error::{AppError, AppResult, ErrorCode};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -91,6 +92,9 @@ pub(super) struct State {
     pub(super) index: Index,
     /// Hashes of files the app wrote, by path, so the watcher doesn't report them.
     pub(super) own_writes: HashMap<String, String>,
+    /// What the next scan's content changes count as; a restore in place sets
+    /// `Editor` for its rescan (Phase 4 §2.2).
+    pub(super) scan_source: Source,
 }
 
 pub struct Library {
@@ -98,6 +102,7 @@ pub struct Library {
     device_id: String,
     state: Mutex<State>,
     pub(super) events: EventSink,
+    activity: Mutex<Option<ActivitySink>>,
     fresh: Fresh,
 }
 
@@ -122,10 +127,26 @@ impl Library {
             state: Mutex::new(State {
                 index,
                 own_writes: HashMap::new(),
+                scan_source: Source::External,
             }),
             events,
+            activity: Mutex::new(None),
             fresh,
         }))
+    }
+
+    /// Where writing activity goes (goals), if anywhere.
+    pub fn set_activity_sink(&self, sink: Option<ActivitySink>) {
+        if let Ok(mut a) = self.activity.lock() {
+            *a = sink;
+        }
+    }
+
+    fn activity(&self, a: &Activity) {
+        let sink = self.activity.lock().ok().and_then(|s| s.clone());
+        if let Some(sink) = sink {
+            sink(a);
+        }
     }
 
     pub fn notify(&self, event: LibraryEvent) {
@@ -188,6 +209,7 @@ impl Library {
         let texts: HashMap<&str, &DocText> =
             result.texts.iter().map(|t| (t.id.as_str(), t)).collect();
 
+        let source = std::mem::replace(&mut st.scan_source, Source::External);
         let mut events = Vec::new();
         let mut changed = Vec::new();
         for row in &result.rows {
@@ -208,7 +230,13 @@ impl Library {
             }
             if let Some(text) = texts.get(row.id.as_str()) {
                 let old_text = st.index.body(&row.id)?.unwrap_or_default();
-                hooks::on_document_saved(&old_text, &text.body);
+                self.activity(&Activity {
+                    doc_id: &row.id,
+                    project_id: &row.project_id,
+                    old_text: &old_text,
+                    new_text: &text.body,
+                    source,
+                });
             }
             events.push(LibraryEvent::ChangedOnDisk {
                 id: row.id.clone(),
@@ -377,7 +405,13 @@ impl Library {
             },
         )?;
         drop(st);
-        hooks::on_document_saved(&old_text, &new_text);
+        self.activity(&Activity {
+            doc_id: id,
+            project_id: &updated.project_id,
+            old_text: &old_text,
+            new_text: &new_text,
+            source: Source::Editor,
+        });
         (self.events)(LibraryEvent::Changed {
             node_ids: vec![id.to_string()],
         });
@@ -782,6 +816,126 @@ mod tests {
             !got.iter()
                 .any(|e| matches!(e, LibraryEvent::ChangedOnDisk { .. })),
             "{got:?}"
+        );
+    }
+
+    type Seen = Arc<Mutex<Vec<(String, String, String, String, Source)>>>;
+
+    /// Records each activity as (doc, project, old, new, source).
+    fn watch_activity(lib: &Library) -> Seen {
+        let seen: Seen = Arc::default();
+        let sink = seen.clone();
+        lib.set_activity_sink(Some(Arc::new(move |a: &Activity| {
+            sink.lock().unwrap().push((
+                a.doc_id.into(),
+                a.project_id.into(),
+                a.old_text.into(),
+                a.new_text.into(),
+                a.source,
+            ))
+        })));
+        seen
+    }
+
+    fn para(text: &str) -> DocBody {
+        DocBody {
+            blocks: vec![Block::Paragraph(Paragraph {
+                inlines: vec![Inline::plain(text)],
+            })],
+            footnotes: vec![],
+        }
+    }
+
+    #[test]
+    fn saves_report_editor_activity_with_the_project() {
+        let f = fixture();
+        fs::create_dir(f.root.join("Essays")).unwrap();
+        f.lib.refresh().unwrap();
+        let project = f.lib.tree().unwrap()[0].id.clone();
+        let doc = f.lib.doc_create(&project, "Walk", &defaults()).unwrap();
+        let seen = watch_activity(&f.lib);
+        let loaded = f.lib.doc_load(&doc.id).unwrap();
+        let saved = f
+            .lib
+            .doc_save(
+                &doc.id,
+                loaded.meta.clone(),
+                para("One two"),
+                &loaded.hash,
+                true,
+            )
+            .unwrap();
+        f.lib
+            .doc_save(
+                &doc.id,
+                loaded.meta,
+                para("One two three"),
+                &saved.hash,
+                true,
+            )
+            .unwrap();
+        let got = seen.lock().unwrap().clone();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[1].0, doc.id);
+        assert_eq!(got[1].1, project);
+        assert_eq!(
+            (got[1].2.as_str(), got[1].3.as_str()),
+            ("One two", "One two three")
+        );
+        assert_eq!(got[1].4, Source::Editor);
+    }
+
+    #[test]
+    fn outside_edits_report_external_activity_but_new_files_dont() {
+        let f = fixture();
+        let seen = watch_activity(&f.lib);
+        let id = "7c1e9a52-5a2f-4b8e-9c1d-3f0b2a4e6d81";
+        write(&f.root, "P/a.md", &format!("---\nid: {id}\n---\n\nOne\n"));
+        f.lib.refresh().unwrap();
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "opening a file isn't writing"
+        );
+        write(
+            &f.root,
+            "P/a.md",
+            &format!("---\nid: {id}\n---\n\nOne two\n"),
+        );
+        f.lib.refresh().unwrap();
+        let got = seen.lock().unwrap().clone();
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].2.as_str(), got[0].3.as_str()), ("One", "One two"));
+        assert_eq!(got[0].4, Source::External);
+    }
+
+    #[test]
+    fn duplicating_trashing_and_restoring_from_trash_arent_writing() {
+        let f = fixture();
+        fs::create_dir(f.root.join("Essays")).unwrap();
+        f.lib.refresh().unwrap();
+        let project = f.lib.tree().unwrap()[0].id.clone();
+        let doc = f.lib.doc_create(&project, "Walk", &defaults()).unwrap();
+        let loaded = f.lib.doc_load(&doc.id).unwrap();
+        f.lib
+            .doc_save(
+                &doc.id,
+                loaded.meta,
+                para("Some words here"),
+                &loaded.hash,
+                true,
+            )
+            .unwrap();
+        let seen = watch_activity(&f.lib);
+        let copy = f.lib.node_duplicate(&doc.id).unwrap();
+        f.lib.node_trash(&doc.id, chrono::Utc::now()).unwrap();
+        f.lib.trash_restore(&doc.id).unwrap();
+        f.lib.node_duplicate(&project).unwrap();
+        f.lib.node_trash(&copy.id, chrono::Utc::now()).unwrap();
+        f.lib.refresh().unwrap();
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "{:?}",
+            seen.lock().unwrap()
         );
     }
 

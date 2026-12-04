@@ -1,0 +1,13 @@
+{
+  "note": "Only successful attempts count, and drafts only when count_drafts is on: 1.",
+  "today": "2026-11-27",
+  "expect": {
+    "goals": {
+      "p": {
+        "progress": 1,
+        "met": false,
+        "per_day_needed": null
+      }
+    }
+  }
+}
