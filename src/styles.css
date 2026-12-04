@@ -320,6 +320,11 @@ button.primary {
 .dialog label {
   margin: 12px 0;
 }
+/* A form's buttons sit clear of the field above them. */
+.dialog form > .row,
+.dialog form > button {
+  margin-top: 12px;
+}
 .dialog label:not(.check) {
   display: grid;
   gap: 4px;

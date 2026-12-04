@@ -78,6 +78,8 @@ A running log of important project discoveries, improvements, and ideas.
 - **Git mode** ([Phase 3 §9](docs/specs/phase-3-backups.md)), the phase's stretch goal, wasn't built. It may slip to Phase 7 as the spec allows.
 - A proper document menu. Phase 3's "Version history…" is a History button on the editor toolbar for now, with Ctrl+Shift+H.
 - Show the snapshots' history in the restore screen's tree, so a document can be restored from a version other than the snapshot's.
+- **Re-enter the recovery key** in Settings → Backups, to put the backup key back in the secret store. Found in Phase 3 QA step 11: once the key is gone from the keyring (a new machine, a reset keyring, a reinstall), new backups stay encrypted, but every restore needs the key typed in and nothing can take it back. Check the typed key matches `backup.recipient` before storing it.
+- **Hide or flag empty snapshots in Restore…** Found in Phase 3 QA: after a whole-library restore of an emptied library, the newest entry is its `pre-restore` copy with 0 documents, so the top of the list is the least useful choice. Maybe point at the newest hourly or daily instead.
 - v2: macOS and Windows, multi-device sync (maybe a CRDT layer later), and images in documents.
 
 ## Technical Discoveries
@@ -171,7 +173,7 @@ None of these block Phase 0. Each one needs checking against current documentati
 - The e2e tests check behaviour in the DOM; hover tooltips, the bubble menu's position and focus-mode dimming are only checked by hand.
 
 **Phase 3**
-- The manual checklist (`docs/qa/phase-3.md`) hasn't been run, including the timer on the four configurations and restoring an encrypted backup on a clean account.
+- The manual checklist (`docs/qa/phase-3.md`) passes on Ubuntu 26.04 GNOME (Wayland), with the key deleted from the keyring instead of a clean account. KDE Plasma (Wayland and X11) and Fedora haven't been run.
 - The keyring, FAT hard-link and `systemd-analyze` tests only run fully in CI (the keyring one is `#[ignore]` locally, so it never touches a real keyring). The new CI step that runs them hasn't run yet.
 
 **Phase 5**

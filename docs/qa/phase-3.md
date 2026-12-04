@@ -23,7 +23,7 @@ Mark each step ✅, ❌ (with a note) or — (not run).
 
 | Configuration | Session | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | Tester and date | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Ubuntu 26.04 LTS, GNOME | Wayland | — | — | — | — | — | — | — | — | — | — | — | — | | |
+| Ubuntu 26.04 LTS, GNOME | Wayland | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | Ethan Mason with Claude, 2026-12-04 | NVIDIA GTX 1080 Ti (proprietary driver). Release `.deb` and AppImage. 4–5: FAT32 USB stick, not exFAT; the 25 hours were simulated by editing the backup status file. 6: the timer run within the hour was `nothing-to-do`; a forced `--kind hourly` run backed up the edit. 8–10: driven through the UI with WebDriver in a throwaway profile, including the relaunch restore. 12: development profile; "once per session" seen by the tester. Bugs found and fixed: watcher missed deletions, new backup folders refused, badge stuck amber, unpainted bands (NVIDIA), no Ctrl+Q. |
 | Ubuntu 26.04 LTS, KDE Plasma | Wayland | — | — | — | — | — | — | — | — | — | — | — | — | | |
 | Ubuntu 26.04 LTS, KDE Plasma | X11 | — | — | — | — | — | — | — | — | — | — | — | — | | |
 | Fedora (current), GNOME | Wayland | — | — | — | — | — | — | — | — | — | — | — | — | | |
