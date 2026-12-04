@@ -10,7 +10,7 @@ import { findNode } from "../library/tree";
 
 /** Copy first: it's the default, and it never overwrites anything. */
 export function actionsFor(node: SnapNode, current: TreeNode[]): RestoreMode[] {
-  if (node.kind === "document")
+  if (node.kind === "document" || node.kind === "folder")
     return node.id && findNode(current, node.id)
       ? ["copy", "replace"]
       : ["copy"];

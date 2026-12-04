@@ -227,6 +227,139 @@ impl Library {
         self.node_in_tree(&project_id)
     }
 
+    /// A folder, restored as a copy (spec §5). Like a document: it keeps its
+    /// ids and name unless it's still in the library, and goes back in its
+    /// original parent, else its project, else becomes a project.
+    pub fn restore_folder_copy(
+        &self,
+        snap_lib: &Path,
+        rel: &str,
+        taken_on: DateTime<Utc>,
+    ) -> AppResult<TreeNode> {
+        let src = inside(snap_lib, rel)?;
+        let id = container_id(&src).ok_or_else(not_in_snapshot)?;
+        let name = dir_name(&src);
+        let current = self.live_kind(&id, Kind::Folder)?;
+        let name = if current {
+            format!("{name} (restored {})", label(taken_on))
+        } else {
+            name
+        };
+        let mut parent = None;
+        for dir in [
+            src.parent(),
+            Path::new(rel)
+                .components()
+                .next()
+                .map(|c| snap_lib.join(c))
+                .as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let Some(p) = container_id(dir) {
+                let st = self.lock()?;
+                if st
+                    .index
+                    .node(&p)?
+                    .is_some_and(|n| n.kind != Kind::Document && n.trashed_at.is_none())
+                {
+                    parent = Some(p);
+                    break;
+                }
+            }
+        }
+        self.put_folder(snap_lib, &src, &name, parent.as_deref(), None)
+    }
+
+    /// A folder, restored in place of the current one, which goes to the
+    /// Trash first (with new ids, so the restored items keep theirs).
+    pub fn restore_folder_replace(
+        &self,
+        snap_lib: &Path,
+        rel: &str,
+        now: DateTime<Utc>,
+    ) -> AppResult<TreeNode> {
+        let src = inside(snap_lib, rel)?;
+        let id = container_id(&src).ok_or_else(not_in_snapshot)?;
+        let (parent, at) = {
+            let st = self.lock()?;
+            let row = st
+                .index
+                .node(&id)?
+                .filter(|n| n.kind == Kind::Folder && n.trashed_at.is_none())
+                .ok_or_else(|| {
+                    AppError::new(
+                        ErrorCode::NotAllowed,
+                        "This folder isn't in the library any more. Restore it as a copy.",
+                    )
+                })?;
+            let parent = row.parent_id.clone().ok_or_else(not_in_snapshot)?;
+            let at = self.child_ids(&st, &parent)?.iter().position(|c| *c == id);
+            (parent, at)
+        };
+        self.node_trash(&id, now)?;
+        self.reid_trash_entry(&id)?;
+        self.put_folder(snap_lib, &src, &dir_name(&src), Some(&parent), at)
+    }
+
+    fn live_kind(&self, id: &str, kind: Kind) -> AppResult<bool> {
+        Ok(self
+            .lock()?
+            .index
+            .node(id)?
+            .is_some_and(|n| n.kind == kind && n.trashed_at.is_none()))
+    }
+
+    /// Copies a snapshot folder into `parent` at `at` (last if `None`), or to
+    /// the top level as a project if there's no parent.
+    fn put_folder(
+        &self,
+        snap_lib: &Path,
+        src: &Path,
+        name: &str,
+        parent: Option<&str>,
+        at: Option<usize>,
+    ) -> AppResult<TreeNode> {
+        let base = names::sanitize(name)
+            .ok_or_else(|| AppError::new(ErrorCode::NameInvalid, "That name can't be used."))?;
+        let mut taken: HashSet<String> = HashSet::new();
+        for n in self.lock()?.index.nodes()? {
+            taken.insert(n.id);
+        }
+        let docs = history::doc_ids_under(src);
+        let (folder_id, ids) = self.mutate(|lib, st| {
+            let parent = match parent {
+                Some(p) => lib.container(st, p)?,
+                None => None,
+            };
+            let dir = lib.dir_of(parent.as_ref());
+            let dest = dir.join(names::unique_name(&dir, &base, ""));
+            let ids = copy_tree_keeping(src, &dest, |id| !taken.contains(id))?;
+            let json = dest.join(FOLDER_FILE);
+            let mut value: serde_json::Value = read_json(&json)?;
+            let id = value["id"].as_str().unwrap_or_default().to_string();
+            match &parent {
+                Some(p) => {
+                    let mut order = lib.child_ids(st, &p.id)?;
+                    order.insert(at.unwrap_or(order.len()).min(order.len()), id.clone());
+                    lib.write_order(p, &order)?;
+                }
+                None => {
+                    value["name"] = name.into();
+                    write_json(&dest.join(PROJECT_FILE), &value)?;
+                    fs::remove_file(&json)?;
+                }
+            }
+            Ok((id, ids))
+        })?;
+        for old in docs {
+            let new = ids.get(&old).cloned().unwrap_or_else(|| old.clone());
+            self.bring_history(snap_lib, &old, &new)?;
+        }
+        self.node_in_tree(&folder_id)
+    }
+
     /// Gives a trashed item, and everything in it, new ids.
     fn reid_trash_entry(&self, id: &str) -> AppResult<()> {
         let (entry, mut info): (PathBuf, TrashFile) = self.trash_entry(id)?;
@@ -247,6 +380,12 @@ impl Library {
             Ok(())
         })
     }
+}
+
+fn dir_name(dir: &Path) -> String {
+    dir.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 fn project_name(dir: &Path) -> String {
@@ -413,6 +552,123 @@ mod tests {
         assert_eq!(trash.len(), 1);
         assert_ne!(trash[0].id, original);
         assert_eq!(f.lib.history_list(DOC).unwrap().len(), 1);
+    }
+
+    const SUB: &str = "8d2f0b1a-6b3e-4c9f-8a2e-4f1c3b5d7e92";
+
+    /// The fixture plus a folder "Part One" in Essays, after the document,
+    /// with a document of its own. Returns the folder's id.
+    fn with_folder(f: &mut F) -> String {
+        let project = f.lib.tree().unwrap()[0].id.clone();
+        let folder = f
+            .lib
+            .node_create(
+                Some(&project),
+                Kind::Folder,
+                "Part One",
+                &NewDocDefaults {
+                    font: "inter".into(),
+                    size: 18,
+                },
+            )
+            .unwrap();
+        fs::write(
+            f.root.join("Essays/Part One/Chapter.md"),
+            format!("---\nid: {SUB}\ntitle: Chapter\n---\n\nChapter words\n"),
+        )
+        .unwrap();
+        f.lib.refresh().unwrap();
+        f.snap = tempfile::tempdir().unwrap();
+        crate::backup::files::copy_tree(&f.root, f.snap.path()).unwrap();
+        folder.id
+    }
+
+    fn kids(node: &TreeNode) -> Vec<String> {
+        node.children.iter().map(|c| c.name.clone()).collect()
+    }
+
+    #[test]
+    fn a_folder_removed_with_rm_comes_back_in_place_with_its_ids() {
+        let mut f = fixture();
+        let folder = with_folder(&mut f);
+        fs::remove_dir_all(f.root.join("Essays/Part One")).unwrap();
+        f.lib.refresh().unwrap();
+        let node = f
+            .lib
+            .restore_folder_copy(f.snap.path(), "Essays/Part One", Utc::now())
+            .unwrap();
+        assert_eq!(node.id, folder);
+        assert_eq!(node.name, "Part One");
+        assert_eq!(node.children[0].id, SUB);
+        let project = &f.lib.tree().unwrap()[0];
+        assert_eq!(kids(project), vec!["On Walking", "Part One"]);
+    }
+
+    #[test]
+    fn a_folder_copy_next_to_the_current_one_is_renamed_with_new_ids() {
+        let mut f = fixture();
+        let folder = with_folder(&mut f);
+        let node = f
+            .lib
+            .restore_folder_copy(f.snap.path(), "Essays/Part One", Utc::now())
+            .unwrap();
+        assert_ne!(node.id, folder);
+        assert!(
+            node.name.starts_with("Part One (restored "),
+            "{}",
+            node.name
+        );
+        assert_ne!(node.children[0].id, SUB);
+        let project = &f.lib.tree().unwrap()[0];
+        assert_eq!(project.children.len(), 3);
+    }
+
+    #[test]
+    fn a_folder_whose_project_is_gone_comes_back_as_a_project() {
+        let mut f = fixture();
+        let folder = with_folder(&mut f);
+        fs::remove_dir_all(f.root.join("Essays")).unwrap();
+        f.lib.refresh().unwrap();
+        let node = f
+            .lib
+            .restore_folder_copy(f.snap.path(), "Essays/Part One", Utc::now())
+            .unwrap();
+        assert_eq!(node.id, folder);
+        assert_eq!(node.kind, Kind::Project);
+        assert_eq!(node.children[0].id, SUB);
+    }
+
+    #[test]
+    fn replacing_a_folder_trashes_the_current_one_and_keeps_its_place() {
+        let mut f = fixture();
+        let folder = with_folder(&mut f);
+        fs::write(f.root.join("Essays/Part One/Extra.md"), "Added later\n").unwrap();
+        f.lib.refresh().unwrap();
+        let node = f
+            .lib
+            .restore_folder_replace(f.snap.path(), "Essays/Part One", Utc::now())
+            .unwrap();
+        assert_eq!(node.id, folder);
+        assert_eq!(node.name, "Part One");
+        assert_eq!(kids(&node), vec!["Chapter"]);
+        let project = &f.lib.tree().unwrap()[0];
+        assert_eq!(kids(project), vec!["On Walking", "Part One"]);
+        let trash = f.lib.trash_list().unwrap();
+        assert_eq!(trash.len(), 1);
+        assert_ne!(trash[0].id, folder);
+    }
+
+    #[test]
+    fn replacing_a_folder_that_is_gone_is_refused() {
+        let mut f = fixture();
+        with_folder(&mut f);
+        fs::remove_dir_all(f.root.join("Essays/Part One")).unwrap();
+        f.lib.refresh().unwrap();
+        assert!(
+            f.lib
+                .restore_folder_replace(f.snap.path(), "Essays/Part One", Utc::now())
+                .is_err()
+        );
     }
 
     #[test]

@@ -318,34 +318,79 @@ pub fn tree(library: &Path) -> io::Result<Vec<SnapNode>> {
 
 /// Replaces the library's contents with a snapshot's (spec §5). Hidden
 /// top-level entries other than `.wop` (a `.git` folder, a sync tool's
-/// marker) are left alone. The index is removed, to be rebuilt.
+/// marker) are left alone. The index is removed, to be rebuilt. The snapshot
+/// is copied in first, so if that fails the library is left as it was.
 pub fn replace_library(root: &Path, opened: &Opened) -> io::Result<()> {
+    const STAGE: &str = ".wop-restore";
+    let marker = crate::library::MARKER_DIR;
+    let locks = [super::run::LIBRARY_LOCK, "app.lock"];
+    let kept = |n: &str| n.starts_with('.') && n != marker;
     fs::create_dir_all(root)?;
-    let src = opened.library();
+    let stage = root.join(STAGE);
+    if stage.exists() {
+        remove_any(&stage)?;
+    }
+    if let Err(e) = files::copy_tree(&opened.library(), &stage) {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(e);
+    }
     for e in fs::read_dir(root)?.flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
-        if n.starts_with('.') && n != crate::library::MARKER_DIR {
+        if n == STAGE || kept(&n) {
             continue;
         }
-        if n == crate::library::MARKER_DIR {
+        if n == marker && e.path().is_dir() {
             for inner in fs::read_dir(e.path())?.flatten() {
-                let name = inner.file_name().to_string_lossy().into_owned();
-                if name == super::run::LIBRARY_LOCK || name == "app.lock" {
-                    continue;
+                if !locks.contains(&inner.file_name().to_string_lossy().as_ref()) {
+                    remove_any(&inner.path())?;
                 }
-                remove_any(&inner.path())?;
             }
         } else {
             remove_any(&e.path())?;
         }
     }
-    files::copy_tree(&src, root)?;
+    for e in fs::read_dir(&stage)?.flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if kept(&n) {
+            continue;
+        }
+        if n == marker {
+            fs::create_dir_all(root.join(marker))?;
+            for inner in fs::read_dir(e.path())?.flatten() {
+                let name = inner.file_name();
+                if !locks.contains(&name.to_string_lossy().as_ref()) {
+                    fs::rename(inner.path(), root.join(marker).join(name))?;
+                }
+            }
+        } else {
+            fs::rename(e.path(), root.join(&n))?;
+        }
+    }
+    fs::remove_dir_all(&stage)?;
     for suffix in ["", "-wal", "-shm"] {
         let mut p = crate::storage::index::path(root).into_os_string();
         p.push(suffix);
         let _ = fs::remove_file(PathBuf::from(p));
     }
     files::sync_dir(root)
+}
+
+/// Restores a snapshot into a folder that has no library in it any more
+/// (the first-run screen, after the library was deleted). Anything but a
+/// leftover `.wop` folder counts as someone's files, so it's refused.
+pub fn restore_into(root: &Path, opened: &Opened) -> io::Result<()> {
+    if let Ok(entries) = fs::read_dir(root) {
+        let busy = entries
+            .flatten()
+            .any(|e| !e.file_name().to_string_lossy().starts_with('.'));
+        if busy {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "the folder has files in it",
+            ));
+        }
+    }
+    replace_library(root, opened)
 }
 
 fn remove_any(p: &Path) -> io::Result<()> {
@@ -502,6 +547,63 @@ mod tests {
             crate::storage::service::Library::open(lib.path(), "dev", std::sync::Arc::new(|_| {}))
                 .unwrap();
         assert_eq!(reopened.rebuild().unwrap().documents, 2);
+    }
+
+    fn snapshot_of(lib: &Path, dest: &Path) -> PathBuf {
+        let plan = Plan {
+            root: lib,
+            library_id: "L",
+            kind: Kind::Hourly,
+            now: Utc::now(),
+            link_from: None,
+        };
+        snapshot::write(&plan, dest).unwrap().0
+    }
+
+    #[test]
+    fn a_restore_that_fails_leaves_the_library_as_it_was() {
+        let lib = snapshot::tests::library();
+        let dest = tempfile::tempdir().unwrap();
+        let dir = snapshot_of(lib.path(), dest.path());
+        let opened = open(&dir, None, dest.path()).unwrap();
+        // The snapshot goes (rotated away, the drive unplugged) mid-restore.
+        fs::remove_dir_all(opened.library()).unwrap();
+        let before = files::walk(lib.path()).unwrap();
+        assert!(replace_library(lib.path(), &opened).is_err());
+        let rels = |v: &[files::LibFile]| v.iter().map(|f| f.rel.clone()).collect::<Vec<_>>();
+        assert_eq!(rels(&files::walk(lib.path()).unwrap()), rels(&before));
+        assert!(crate::library::marker_path(lib.path()).is_file());
+        let names: Vec<_> = fs::read_dir(lib.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            !names.iter().any(|n| n.starts_with(".wop-restore")),
+            "{names:?}"
+        );
+    }
+
+    #[test]
+    fn restoring_into_a_folder_needs_it_empty_apart_from_wop() {
+        let lib = snapshot::tests::library();
+        let dest = tempfile::tempdir().unwrap();
+        let opened = open(&snapshot_of(lib.path(), dest.path()), None, dest.path()).unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let busy = target.path().join("busy");
+        fs::create_dir_all(&busy).unwrap();
+        fs::write(busy.join("notes.md"), "mine").unwrap();
+        assert!(restore_into(&busy, &opened).is_err());
+        assert_eq!(fs::read_to_string(busy.join("notes.md")).unwrap(), "mine");
+        // A wiped library (only `.wop` left), and a folder that's gone.
+        let wiped = target.path().join("wiped");
+        fs::create_dir_all(wiped.join(".wop")).unwrap();
+        restore_into(&wiped, &opened).unwrap();
+        assert!(wiped.join("Essays/On Walking.md").is_file());
+        assert!(crate::library::marker_path(&wiped).is_file());
+        let gone = target.path().join("gone");
+        restore_into(&gone, &opened).unwrap();
+        assert!(gone.join("loose.md").is_file());
     }
 
     #[test]

@@ -135,8 +135,8 @@ export function BackupsPanel() {
         )}
       </div>
       <p className="muted">
-        Use a different drive from the library's, so a disk failure can't take
-        both.
+        It is recommended to use a different drive than the library's, so a disk
+        failure can't take both.
       </p>
       {message && (
         <p role="status" className="notice-text">

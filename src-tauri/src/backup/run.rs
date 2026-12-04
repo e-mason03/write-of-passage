@@ -22,6 +22,7 @@ const TEST_RESTORE_EVERY: Duration = Duration::days(7);
 const FAILED_KEEP: Duration = Duration::days(30);
 pub const LOCK_FILE: &str = ".lock";
 pub const LIBRARY_LOCK: &str = "backup.lock";
+const LOCK_TRIES: u32 = 20;
 
 /// Where a run reads and writes.
 #[derive(Debug, Clone)]
@@ -114,6 +115,10 @@ pub struct Locks {
 
 pub fn lock(root: &Path, base: &Path) -> io::Result<Option<Locks>> {
     let mut files = Vec::new();
+    // `.wop` may have gone with an `rm -rf`; the folder still gets backed up.
+    if root.is_dir() {
+        fs::create_dir_all(root.join(crate::library::MARKER_DIR))?;
+    }
     for p in [
         root.join(crate::library::MARKER_DIR).join(LIBRARY_LOCK),
         base.join(LOCK_FILE),
@@ -123,11 +128,21 @@ pub fn lock(root: &Path, base: &Path) -> io::Result<Option<Locks>> {
             .truncate(false)
             .write(true)
             .open(&p)?;
-        match f.try_lock() {
-            Ok(()) => files.push(f),
-            Err(fs::TryLockError::WouldBlock) => return Ok(None),
-            Err(fs::TryLockError::Error(e)) => return Err(e),
+        // A forked child can hold a copy of a just-released lock until it
+        // execs, so wait briefly before calling it busy.
+        let mut tries = 0;
+        loop {
+            match f.try_lock() {
+                Ok(()) => break,
+                Err(fs::TryLockError::WouldBlock) if tries < LOCK_TRIES => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                Err(fs::TryLockError::WouldBlock) => return Ok(None),
+                Err(fs::TryLockError::Error(e)) => return Err(e),
+            }
         }
+        files.push(f);
     }
     Ok(Some(Locks { _files: files }))
 }
@@ -205,18 +220,31 @@ fn run_at<Z: TimeZone>(
         tracing::info!(count = cleaned, "removed unfinished snapshots");
     }
     let library = files::walk(env.root)?;
-    let fp = files::fingerprint(&library);
-    let mut state = LocationState::read(base);
-    let Some(kind) = force.or_else(|| decide(&state, env.settings, &fp, env.now, &env.tz)) else {
-        test_restore_if_due(env, base, &mut state, status)?;
-        prune_fallback(env);
-        return Ok(Outcome::NothingToDo);
-    };
     let recipient = env
         .settings
         .recipient
         .as_deref()
         .filter(|_| env.settings.encrypt);
+    // Turning encryption on or off counts as a change.
+    let mut fp = files::fingerprint(&library);
+    if recipient.is_some() {
+        fp.push_str("+age");
+    }
+    let mut state = LocationState::read(base);
+    let kind = force.or_else(|| decide(&state, env.settings, &fp, env.now, &env.tz));
+    // Nothing new to keep: the newest snapshot already holds this library.
+    let unchanged = kind.is_some_and(|k| k != Kind::PreRestore)
+        && state.fingerprint.as_deref() == Some(fp.as_str())
+        && has_good_snapshot(base);
+    let Some(kind) = kind.filter(|_| !unchanged) else {
+        if unchanged && kind == Some(Kind::Daily) {
+            state.last_daily = Some(ts(env.now));
+            state.write(base)?;
+        }
+        test_restore_if_due(env, base, &mut state, status)?;
+        prune_fallback(env);
+        return Ok(Outcome::NothingToDo);
+    };
     let hardlinks = recipient.is_none() && snapshot::hardlinks_supported(base);
     status.hardlinks = Some(hardlinks);
 
@@ -294,6 +322,10 @@ fn file_name(p: &Path) -> String {
     p.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+fn has_good_snapshot(base: &Path) -> bool {
+    snapshot::list(base).iter().any(|(_, n)| !n.failed)
 }
 
 /// The newest good, unencrypted snapshot, to hard-link unchanged files from.
@@ -627,6 +659,77 @@ mod tests {
             ),
             "{o:?}"
         );
+    }
+
+    #[test]
+    fn an_unchanged_library_gets_no_new_snapshot_even_when_forced_or_daily() {
+        let f = fixture();
+        let s = settings(Some(f.dest.path()));
+        let base = snapshot::base_dir(f.dest.path(), "L");
+        let now = t("2026-11-28T01:00:00Z");
+        run(&env(&f, &s, now), None);
+        assert_eq!(snapshot::list(&base).len(), 1);
+        // "Back up now" with nothing changed.
+        let o = run(&env(&f, &s, now + Duration::minutes(5)), Some(Kind::Hourly));
+        assert_eq!(o, Outcome::NothingToDo);
+        // The next day's daily, still unchanged.
+        let next = t("2026-11-29T04:00:00Z");
+        assert_eq!(run(&env(&f, &s, next), None), Outcome::NothingToDo);
+        assert_eq!(snapshot::list(&base).len(), 1);
+        let st = LocationState::read(&base);
+        assert_eq!(st.last_daily.as_deref(), Some("2026-11-29T04:00:00Z"));
+        // A change is backed up as usual.
+        fs::write(f.lib.path().join("new.md"), "# New\n").unwrap();
+        let o = run(
+            &env(&f, &s, next + Duration::minutes(1)),
+            Some(Kind::Hourly),
+        );
+        assert!(matches!(o, Outcome::Done { .. }), "{o:?}");
+        assert_eq!(snapshot::list(&base).len(), 2);
+    }
+
+    #[test]
+    fn a_pre_restore_snapshot_is_taken_even_when_unchanged() {
+        let f = fixture();
+        let s = settings(Some(f.dest.path()));
+        let now = t("2026-11-28T01:00:00Z");
+        run(&env(&f, &s, now), None);
+        let o = run(
+            &env(&f, &s, now + Duration::minutes(1)),
+            Some(Kind::PreRestore),
+        );
+        assert!(
+            matches!(
+                o,
+                Outcome::Done {
+                    kind: Kind::PreRestore,
+                    ..
+                }
+            ),
+            "{o:?}"
+        );
+    }
+
+    #[test]
+    fn a_library_wiped_with_rm_rf_including_wop_can_still_be_backed_up() {
+        let f = fixture();
+        let s = settings(Some(f.dest.path()));
+        let now = t("2026-11-28T01:00:00Z");
+        run(&env(&f, &s, now), None);
+        for e in fs::read_dir(f.lib.path()).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                fs::remove_dir_all(p)
+            } else {
+                fs::remove_file(p)
+            }
+            .unwrap();
+        }
+        let o = run(
+            &env(&f, &s, now + Duration::minutes(1)),
+            Some(Kind::PreRestore),
+        );
+        assert!(matches!(o, Outcome::Done { .. }), "{o:?}");
     }
 
     #[test]

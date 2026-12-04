@@ -216,6 +216,15 @@ fn copy_dir(
     Ok(())
 }
 
+/// The trashed file or folder in a trash entry, if it's still there.
+fn trash_item(entry: &Path) -> Option<PathBuf> {
+    fs::read_dir(entry)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| !hidden(&file_name(p)) && file_name(p) != TRASH_FILE)
+}
+
 /// The `count_doc` key of a project's or folder's file (Phase 2 status bar counts).
 pub fn count_doc(dir: &Path, kind: Kind) -> Option<String> {
     let file = if kind == Kind::Project {
@@ -295,7 +304,7 @@ impl Library {
     }
 
     /// The directory a container's children live in; Unsorted's is the root.
-    fn dir_of(&self, parent: Option<&NodeRow>) -> PathBuf {
+    pub(super) fn dir_of(&self, parent: Option<&NodeRow>) -> PathBuf {
         parent.map_or_else(|| self.root.clone(), |p| self.abs(p))
     }
 
@@ -680,6 +689,8 @@ impl Library {
         Ok(self
             .trash_entries()
             .into_iter()
+            // An entry whose item was deleted outside the app can't come back.
+            .filter(|(entry, _)| trash_item(entry).is_some())
             .map(|(_, info)| TrashItem {
                 name: names.get(info.id.as_str()).map_or_else(
                     || scan::stem(Path::new(&info.original_rel_path)),
@@ -698,11 +709,7 @@ impl Library {
         self.mutate(|lib, st| {
             let (entry, info) = lib.trash_entry(id)?;
             let kind = kind_from(&info.kind);
-            let item = fs::read_dir(&entry)?
-                .flatten()
-                .map(|e| e.path())
-                .find(|p| !hidden(&file_name(p)) && file_name(p) != TRASH_FILE)
-                .ok_or_else(gone)?;
+            let item = trash_item(&entry).ok_or_else(gone)?;
             let live_container = |pid: &str| -> AppResult<Option<NodeRow>> {
                 Ok(st
                     .index
@@ -881,7 +888,7 @@ impl Library {
     }
 
     /// Ids of a parent's children, in the order the tree shows them.
-    fn child_ids(&self, st: &State, parent_id: &str) -> AppResult<Vec<String>> {
+    pub(super) fn child_ids(&self, st: &State, parent_id: &str) -> AppResult<Vec<String>> {
         let rows = st.index.nodes()?;
         let tree = build_tree(&rows);
         let kids = if parent_id.is_empty() {
@@ -894,7 +901,7 @@ impl Library {
         Ok(kids.into_iter().map(|n| n.id).collect())
     }
 
-    fn write_order(&self, parent: &NodeRow, order: &[String]) -> AppResult<()> {
+    pub(super) fn write_order(&self, parent: &NodeRow, order: &[String]) -> AppResult<()> {
         let dir = self.abs(parent);
         if parent.kind == Kind::Project {
             let path = dir.join(PROJECT_FILE);
@@ -1322,6 +1329,23 @@ mod tests {
             ["A", "B", "C", "Drafts"]
         );
         assert!(f.lib.trash_list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn trash_entries_whose_files_are_gone_are_not_listed() {
+        let f = fixture();
+        let (_, [_, b, c, _]) = sample(&f);
+        f.lib.node_trash(&b.id, now()).unwrap();
+        f.lib.node_trash(&c.id, now()).unwrap();
+        let entry = f
+            .root
+            .join(".wop/trash")
+            .join(format!("2026-11-28T09-30-00Z__{}", b.id));
+        fs::remove_file(entry.join("B.md")).unwrap();
+        let items = f.lib.trash_list().unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].id, c.id);
+        assert!(f.lib.trash_restore(&b.id).is_err());
     }
 
     #[test]

@@ -262,7 +262,27 @@ pub async fn backup_export_zip(app: AppHandle, path: PathBuf) -> AppResult<Summa
 #[tauri::command]
 pub fn backup_list(state: State<AppState>, opened: Vec<PathBuf>) -> AppResult<Vec<Listed>> {
     let Some(info) = lock(&state.library_info)?.clone() else {
-        return Ok(Vec::new());
+        // The first-run screen, recovering a deleted library: every library's backups.
+        let settings = lock(&state.settings)?.get().backup.clone();
+        let locations = [settings.location, state::default_fallback_dir()];
+        let mut out = restore::list(None, None, &opened, &state::LocalStatus::default());
+        for (i, loc) in locations.iter().enumerate() {
+            for base in loc.as_deref().map(snapshot::bases).unwrap_or_default() {
+                let (location, fallback) = if i == 0 {
+                    (Some(base.as_path()), None)
+                } else {
+                    (None, Some(base.as_path()))
+                };
+                out.extend(restore::list(
+                    location,
+                    fallback,
+                    &[],
+                    &state::LocalStatus::default(),
+                ));
+            }
+        }
+        out.sort_by(|a, b| b.at.cmp(&a.at));
+        return Ok(out);
     };
     let id = info.library_id.to_string();
     let settings = lock(&state.settings)?.get().backup.clone();
@@ -375,6 +395,59 @@ pub fn backup_restore_project(
     }
 }
 
+#[tauri::command]
+pub fn backup_restore_folder(
+    state: State<AppState>,
+    rel: String,
+    mode: Mode,
+) -> AppResult<TreeNode> {
+    let o = opened(&state)?;
+    let lib = crate::commands::library_of(&state)?;
+    match mode {
+        Mode::Copy => lib.restore_folder_copy(&o.library(), &rel, o.taken()),
+        Mode::Replace => lib.restore_folder_replace(&o.library(), &rel, chrono::Utc::now()),
+    }
+}
+
+/// Restores the opened backup into the library folder from the first-run
+/// screen, when the library is gone. It keeps the backup's library id, so
+/// its backups carry on.
+#[tauri::command]
+pub async fn backup_restore_into(app: AppHandle) -> AppResult<LibraryInfo> {
+    let state = app.state::<AppState>();
+    if lock(&state.library)?.is_some() {
+        return Err(failed("Close the open library first."));
+    }
+    let o = opened(&state)?;
+    let target = lock(&state.settings)?
+        .get()
+        .library_path
+        .clone()
+        .or_else(crate::library::default_path)
+        .ok_or_else(|| failed("There's no folder to restore into."))?;
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        restore::restore_into(&target, &o).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                failed(format!(
+                    "{} has files in it, so nothing was restored. Move them somewhere else first.",
+                    target.display()
+                ))
+            } else {
+                tracing::error!(error = %e, "restore into a new folder failed");
+                failed("The restore didn't finish. See the log for details.")
+            }
+        })?;
+        let state = app2.state::<AppState>();
+        let info = crate::library::open(&target)?;
+        crate::commands::remember(&state, &info)?;
+        start_library(&app2, &state, &target)?;
+        Ok(info)
+    })
+    .await
+    .map_err(|_| failed("The restore stopped unexpectedly."))?
+}
+
 /// Whole-library restore (spec §5): a fresh `pre-restore` backup first, then
 /// the contents are replaced and the index rebuilt. The UI reloads after.
 #[tauri::command]
@@ -395,6 +468,14 @@ pub async fn backup_restore_library(app: AppHandle) -> AppResult<LibraryInfo> {
                 .fallback_dir
                 .clone()
                 .ok_or_else(|| failed("There's nowhere to keep a copy of the current library."))?;
+            // Before any success there, a missing folder there counts as an
+            // unplugged drive, so make it.
+            std::fs::create_dir_all(snapshot::base_dir(&fallback, &info.library_id.to_string()))
+                .map_err(|e| {
+                    failed(format!(
+                        "There's nowhere to keep a copy of the current library: {e}"
+                    ))
+                })?;
             let mut s = (ctx.settings)();
             s.location = Some(fallback);
             s.encrypt = false;
@@ -413,12 +494,11 @@ pub async fn backup_restore_library(app: AppHandle) -> AppResult<LibraryInfo> {
         if let Err(e) = &replaced {
             tracing::error!(error = %e, "library restore failed");
         }
-        let info = crate::library::open(&info.path)?;
-        start_library(&app2, &state, &info.path)?;
-        replaced.map_err(|_| {
-            failed("The restore didn't finish. The pre-restore backup has the library as it was.")
-        })?;
-        Ok(info)
+        // Reopen whatever is there now, so the window never sits without a library.
+        let reopened = crate::library::open(&info.path)
+            .and_then(|i| start_library(&app2, &state, &i.path).map(|()| i));
+        replaced.map_err(|_| failed("The restore didn't finish. Your library wasn't changed."))?;
+        reopened
     })
     .await
     .map_err(|_| failed("The restore stopped unexpectedly."))?

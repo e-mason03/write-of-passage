@@ -473,7 +473,10 @@ export function createIpc(call: Invoke) {
       send<TreeNode>("backup_restore_document", { rel, mode }),
     backupRestoreProject: (rel: string, mode: RestoreMode) =>
       send<TreeNode>("backup_restore_project", { rel, mode }),
+    backupRestoreFolder: (rel: string, mode: RestoreMode) =>
+      send<TreeNode>("backup_restore_folder", { rel, mode }),
     backupRestoreLibrary: () => send<LibraryInfo>("backup_restore_library"),
+    backupRestoreInto: () => send<LibraryInfo>("backup_restore_into"),
     backupTimerSet: (enabled: boolean) =>
       send<Settings>("backup_timer_set", { enabled }),
     backupEncryptionEnable: () =>

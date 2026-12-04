@@ -482,7 +482,7 @@ pub async fn index_rebuild(app: AppHandle) -> AppResult<Rebuilt> {
     .map_err(|_| AppError::new(ErrorCode::Internal, "The rebuild stopped unexpectedly."))?
 }
 
-fn remember(state: &State<AppState>, info: &LibraryInfo) -> AppResult<()> {
+pub fn remember(state: &AppState, info: &LibraryInfo) -> AppResult<()> {
     lock(&state.settings)?.update(json!({ "library_path": info.path }))?;
     tracing::info!(library_id = %info.library_id, "library opened");
     Ok(())

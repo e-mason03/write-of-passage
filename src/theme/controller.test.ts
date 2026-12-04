@@ -38,9 +38,20 @@ describe("startThemeController", () => {
     const ctl = await startThemeController(source, style);
     ctl.set({ palette: 3, variant: "light" });
     change("dark");
-    expect(Object.fromEntries(style.props)).toEqual(
-      deriveTokens(PALETTES[2], "light"),
-    );
+    expect(Object.fromEntries(style.props)).toEqual({
+      ...deriveTokens(PALETTES[2], "light"),
+      "color-scheme": "light",
+    });
+  });
+
+  it("sets color-scheme so native controls match the variant", async () => {
+    const { source, change } = fakeSource("light");
+    const style = fakeStyle();
+    const ctl = await startThemeController(source, style);
+    ctl.set({ palette: 1, variant: "system" });
+    expect(style.props.get("color-scheme")).toBe("light");
+    change("dark");
+    expect(style.props.get("color-scheme")).toBe("dark");
   });
 
   it("keeps palettes 4–6 dark", async () => {

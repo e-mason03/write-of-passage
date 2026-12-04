@@ -98,15 +98,15 @@ export function createWorkspace(ipc: Ipc) {
     editorHooks: null,
     undo: new UndoStack(),
     refresh: async () => {
-      try {
-        const [tree, trash] = await Promise.all([
-          ipc.libraryTree(),
-          ipc.trashList(),
-        ]);
-        set({ tree, trash });
-      } catch (e) {
-        get().notify(toAppError(e).message);
-      }
+      // Separately, so one failing doesn't leave the other stale.
+      const [tree, trash] = await Promise.allSettled([
+        ipc.libraryTree(),
+        ipc.trashList(),
+      ]);
+      if (tree.status === "fulfilled") set({ tree: tree.value });
+      set({ trash: trash.status === "fulfilled" ? trash.value : [] });
+      const failed = [tree, trash].find((r) => r.status === "rejected");
+      if (failed) get().notify(toAppError(failed.reason).message);
     },
     open: (id, query = null, focus = true) =>
       set({

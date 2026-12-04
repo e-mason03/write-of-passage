@@ -35,7 +35,7 @@ describe("restore actions", () => {
     expect(actionsFor(doc("gone"), current)).toEqual(["copy"]);
   });
 
-  it("restores projects but not Unsorted or folders as a whole", () => {
+  it("restores projects and folders, but not Unsorted as a whole", () => {
     const project: SnapNode = {
       kind: "project",
       id: "p",
@@ -47,7 +47,27 @@ describe("restore actions", () => {
     expect(
       actionsFor({ ...project, id: UNSORTED_ID, rel: "" }, current),
     ).toEqual([]);
-    expect(actionsFor({ ...project, kind: "folder" }, current)).toEqual([]);
+  });
+
+  it("offers replace only for folders still in the library", () => {
+    const folder: SnapNode = {
+      kind: "folder",
+      id: "f",
+      name: "F",
+      rel: "P/F",
+      children: [],
+    };
+    const withFolder: TreeNode[] = [
+      {
+        ...current[0],
+        children: [
+          ...current[0].children,
+          { ...current[0].children[0], id: "f", kind: "folder", name: "F" },
+        ],
+      },
+    ];
+    expect(actionsFor(folder, withFolder)).toEqual(["copy", "replace"]);
+    expect(actionsFor(folder, current)).toEqual(["copy"]);
   });
 
   it("describes a snapshot's check", () => {

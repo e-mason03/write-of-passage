@@ -103,6 +103,10 @@ function ShellInner({
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => void ws.getState().refresh(), 50);
     });
+    // The Trash lives in `.wop/`, which isn't watched: catch changes made
+    // in a terminal when the window comes back.
+    const onFocus = () => void ws.getState().refresh();
+    window.addEventListener("focus", onFocus);
     const stopPolling = onEvent("library://watch-polling", () =>
       ws
         .getState()
@@ -113,6 +117,7 @@ function ShellInner({
     );
     return () => {
       if (timer) clearTimeout(timer);
+      window.removeEventListener("focus", onFocus);
       stopChanged();
       stopPolling();
     };

@@ -20,6 +20,21 @@ pub fn base_dir(location: &Path, library_id: &str) -> PathBuf {
     location.join(format!("{BASE_PREFIX}{library_id}"))
 }
 
+/// Every library's base folder in `location`, for when no library is open.
+pub fn bases(location: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(location) else {
+        return Vec::new();
+    };
+    let mut out: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with(BASE_PREFIX))
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    out.sort();
+    out
+}
+
 /// A snapshot's folder (or archive) name, parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Name {
@@ -316,6 +331,19 @@ fn sync_tree(dir: &Path) -> io::Result<()> {
 pub(crate) mod tests {
     use super::*;
     use std::os::unix::fs::MetadataExt;
+
+    #[test]
+    fn bases_lists_each_librarys_folder() {
+        let loc = tempfile::tempdir().unwrap();
+        fs::create_dir_all(base_dir(loc.path(), "A")).unwrap();
+        fs::create_dir_all(base_dir(loc.path(), "B")).unwrap();
+        fs::create_dir_all(loc.path().join("Photos")).unwrap();
+        fs::write(loc.path().join("wop-backup-file"), "").unwrap();
+        assert_eq!(
+            bases(loc.path()),
+            vec![base_dir(loc.path(), "A"), base_dir(loc.path(), "B")]
+        );
+    }
 
     pub fn library() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();

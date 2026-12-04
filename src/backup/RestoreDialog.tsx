@@ -66,10 +66,12 @@ export function RestoreDialog({ onClose }: { onClose: () => void }) {
   const restoreItem = () =>
     selected &&
     task(async () => {
-      const node =
-        selected.kind === "document"
-          ? await ipc.backupRestoreDocument(selected.rel, mode)
-          : await ipc.backupRestoreProject(selected.rel, mode);
+      const restore = {
+        document: ipc.backupRestoreDocument,
+        folder: ipc.backupRestoreFolder,
+        project: ipc.backupRestoreProject,
+      }[selected.kind];
+      const node = await restore(selected.rel, mode);
       await ws.getState().refresh();
       if (node.kind === "document") ws.getState().open(node.id);
       setMessage(`Restored “${node.name}”.`);
@@ -183,7 +185,7 @@ export function RestoreDialog({ onClose }: { onClose: () => void }) {
               <p className="muted">
                 {opened.summary.documents} documents,{" "}
                 {opened.summary.words.toLocaleString("en")} words. Choose a
-                document or project, or restore the whole library.
+                document, folder or project, or restore the whole library.
               </p>
               <ul
                 className="snap-tree"
@@ -215,9 +217,9 @@ export function RestoreDialog({ onClose }: { onClose: () => void }) {
                       />{" "}
                       {a === "copy"
                         ? "As a copy"
-                        : selected.kind === "project"
-                          ? "Replace the current project (it goes to the Trash)"
-                          : "Replace the current document (its version is kept in history)"}
+                        : selected.kind === "document"
+                          ? "Replace the current document (its version is kept in history)"
+                          : `Replace the current ${selected.kind} (it goes to the Trash)`}
                     </label>
                   ))}
                   <button

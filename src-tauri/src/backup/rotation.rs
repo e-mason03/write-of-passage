@@ -38,11 +38,17 @@ pub struct Snap {
 /// Which snapshots to keep, parallel to `snaps` (valid snapshots only; failed
 /// ones are left out by the caller). A snapshot is deleted only when no tier
 /// keeps it. Hours are UTC hours; days, weeks and months are local to `tz`.
-/// The newest snapshot is always kept, and so is anything dated after `now`
+/// `pre-restore` snapshots stay 30 days and don't take a tier's place. The
+/// newest regular snapshot is always kept, and so is anything dated after `now`
 /// (the clock went back), so a clock jump never deletes recent backups.
 pub fn keep<Tz: TimeZone>(snaps: &[Snap], now: DateTime<Utc>, tz: &Tz, tiers: Tiers) -> Vec<bool> {
     let mut keep = vec![false; snaps.len()];
-    if let Some(i) = (0..snaps.len()).max_by_key(|&i| snaps[i].at) {
+    let regular = |i: &usize| snaps[*i].kind != Kind::PreRestore;
+    let latest = (0..snaps.len())
+        .filter(regular)
+        .max_by_key(|&i| snaps[i].at)
+        .or_else(|| (0..snaps.len()).max_by_key(|&i| snaps[i].at));
+    if let Some(i) = latest {
         keep[i] = true;
     }
     let today = now.with_timezone(tz).date_naive();
@@ -73,8 +79,11 @@ pub fn keep<Tz: TimeZone>(snaps: &[Snap], now: DateTime<Utc>, tz: &Tz, tiers: Ti
             keep[i] = true;
             continue;
         }
-        if s.kind == Kind::PreRestore && now - s.at < Duration::days(PRE_RESTORE_DAYS) {
-            keep[i] = true;
+        // Kept for their own 30 days, outside the tiers, so a restore never
+        // pushes out the snapshot it restores from.
+        if s.kind == Kind::PreRestore {
+            keep[i] |= now - s.at < Duration::days(PRE_RESTORE_DAYS);
+            continue;
         }
         let local = s.at.with_timezone(tz).date_naive();
         let h = s.at.timestamp().div_euclid(3600);
@@ -154,6 +163,30 @@ mod tests {
             now += Duration::hours(1);
         }
         (snaps, now - Duration::hours(1))
+    }
+
+    #[test]
+    fn a_pre_restore_snapshot_never_pushes_out_a_regular_one() {
+        let hourly = Snap {
+            at: t("2026-12-04T15:44:10Z"),
+            kind: Kind::Hourly,
+        };
+        let pre = Snap {
+            at: t("2026-12-04T15:44:14Z"),
+            kind: Kind::PreRestore,
+        };
+        let now = t("2026-12-04T15:44:15Z");
+        assert_eq!(prune(vec![hourly, pre], now, DEFAULT), vec![hourly, pre]);
+        // Once its 30 days are up, it goes, even as the newest in its buckets.
+        let later = pre.at + Duration::days(PRE_RESTORE_DAYS + 1);
+        let next = Snap {
+            at: later,
+            kind: Kind::Hourly,
+        };
+        assert_eq!(
+            prune(vec![hourly, pre, next], later, DEFAULT),
+            vec![hourly, next]
+        );
     }
 
     #[test]
