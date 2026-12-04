@@ -110,6 +110,13 @@ describe("Phase 3: version history and backups", () => {
     await browser.execute(() =>
       (window as unknown as Win).__wopEditor.commands.focus(),
     );
+    // TipTap focuses on the next frame; a key sent before that goes to the
+    // Restore button instead.
+    await browser.waitUntil(() =>
+      browser.execute(
+        () => document.activeElement?.closest(".ProseMirror") != null,
+      ),
+    );
     await browser.keys(["Control", "z"]);
     await browser.waitUntil(async () =>
       (await editorText()).includes("went badly"),

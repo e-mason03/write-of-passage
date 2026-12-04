@@ -39,8 +39,12 @@ describe("Quitting", () => {
       ed.commands.focus("end");
       ed.commands.insertContent(" Typed just before quitting.");
     });
-    // Straight away, well inside the autosave delay.
-    await browser.keys(["Control", "q"]);
+    // Straight away, well inside the autosave delay. The window can close
+    // before the key is released, which ends the WebDriver session.
+    await browser.keys(["Control", "q"]).catch((e: unknown) => {
+      if (!/session (deleted|terminated)|invalid session id/i.test(String(e)))
+        throw e;
+    });
     await browser.waitUntil(
       () =>
         fs.readFileSync(file, "utf8").includes("Typed just before quitting."),
