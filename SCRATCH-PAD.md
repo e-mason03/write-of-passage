@@ -43,6 +43,11 @@ A running log of important project discoveries, improvements, and ideas.
     - A failed encrypted archive left its `.sha256` behind; it's renamed along with the archive now.
   - `color-scheme` was always `dark light`, so native controls (the block-style menu) were drawn dark in light mode. The theme controller now sets it to the resolved variant. Checkboxes are drawn in CSS so they use the theme fill with a centred tick.
 
+- **Found while building Phase 4:**
+  - `backup::restore` tests failed now and then in a full `cargo test` run (also on `main`) with a "failpoint" error. The mid-swap test turns on `backup::restore-move-in` in-process, and the other two tests that move files through that point ran in parallel. They now hold `fail::FailScenario`'s lock while they run.
+  - The e2e test's "+50 within 3 seconds" took 3.7 s: autosave takes 2 s, and the panel's 2-second refresh throttle was already armed by a `goals://changed` that had nothing to do with goals. Every settings save (recent documents, tree state) reset the goal rules and announced a change. Rules now announce only when they differ.
+  - Before the Phase 4 change, "Replace current" for a document restored from a backup reached goals as an outside edit. It's an edit made in the app, so its rescan now records `source: "editor"` (`State::scan_source`).
+
 - **Found by CI on the Phase 2 pull request:**
   - Raw text could be read back as part of the block before it: a supported list after a `Raw` list of the same kind (for example a task list then a bulleted list, which another tool wrote with different markers), or indented raw text after a list. Lists are written with their marker at the left edge, so text that sat outside the list in the original file can land inside it. The Phase 1 property test found the second case (`" - a\n\n  \\\n---\n"`). When a raw block is next to another block, the serializer now checks whether the pair reads back as written, and puts an empty `<!-- -->` comment between them if it doesn't. This also lifts the old limit where a list after a raw list stopped being editable.
   - Esc only closed a dialog while focus was inside it, and a tree refresh can take focus back after a dialog opens. Dialogs now take Esc first (`src/app/escape.ts`), wherever focus is, and only the topmost one closes.
@@ -66,6 +71,8 @@ A running log of important project discoveries, improvements, and ideas.
 - **FTS5 has no index on `UNINDEXED` columns,** so `DELETE FROM doc_text WHERE id = ?` scans every document's text. Replacing each document's text that way made a 2,000-document rebuild take 15 s. A `doc_rowid` table (id → FTS rowid) brings it to about 0.9 s on a 12-thread laptop (0.3 s parsing in parallel, 0.6 s writing the index).
 
 - **CI ran every job twice per pull-request push** (a `push` run and a `pull_request` run, in separate concurrency groups and cache scopes), about 10 min of runners each, and pushed the Actions cache past its 10 GB limit. `push` now runs only on `main`. A `plan` job hashes each job's inputs (`git ls-files -s` over a pathspec) and skips any job with a pass marker in the cache for that hash, so a push re-runs only failed jobs and jobs its changes affect. Build's marker is the packages cache, which e2e restores when build is skipped. `workflow_dispatch` with `full` forces every job. `tauri-driver` is pinned and cached instead of compiled each run.
+
+- **Phase 4 goal budgets** (`goals_budget`, release build, 12-thread laptop): replaying 219,000 log lines takes about 0.66 s, and `goals_status` with 10 goals over 5 years about 14 ms. The first version took 1.9 s and 74 ms: every line was parsed twice (to a `Value`, then the event), the upsert was prepared again for each line, and each goal ran its own aggregate back to its creation date for the streak. Lines now parse straight into the event (classifying only failures), the statement is cached, and one query per status loads per-day, per-project totals that every goal buckets in memory.
 
 - **Phase 2 budgets, measured in the debug build under Xvfb:** opening a 100,000-word document takes about 0.7 s, and the 95th-percentile keystroke (transaction, DOM update and forced layout) in a 50,000-word document is about 6 ms. The release build should do better.
 
@@ -141,6 +148,21 @@ A running log of important project discoveries, improvements, and ideas.
   - Clicking or pressing keys in a `<select>` can block on GTK's native popup, so the Move dialog uses radio buttons.
   - The tree's rename box isn't "displayed" by WebDriver's rules, so tests wait for focus instead.
   - Killing `tauri-driver` leaves the app it launched running. `wdio.conf.ts` now ends every app started with the run's throwaway HOME.
+- **Phase 4 decisions where the spec left room:**
+  - The index caches two tables the spec doesn't list: `manual_entries` (the Entries list, and what a revoke has to undo) and `revoked` (so a revoke read before its entry, from another device's log, still applies). `publications` has a `draft` column, so `count_drafts` is a filter rather than a replay.
+  - Goals read and write the index through a second SQLite connection (WAL, 5 s busy timeout), so goal calls never wait on the library's lock.
+  - The batch still open (up to a minute of writing) is added on top of the cache when goals are evaluated, so progress moves within seconds of a save but the log still gets one line a minute.
+  - `remaining` follows §4.3 literally: at −300 net words with a 1,000 target, 1,300 remain. Only the bar stops at 0.
+  - A goal's streak counts back only to the period it was created in; writing before then counts toward that first period (§4.3) but can't lengthen the streak.
+  - Editing a goal's metric or period starts its target history again; editing only the target adds a `target_changes` entry from the current period. `target` stays the first target.
+  - "n/day to go" rounds up to the next 10 words (or 0.1 pages), so following it reaches the target.
+  - The writing streak counts manual word additions and follows `count_external_edits`.
+  - The large-paste toast is for saves from the editor only; outside edits count without asking.
+  - The reminder fires when its time passes while the app is open; opening the app after the time doesn't fire it that day. The day it last fired is kept in the index's `meta` table.
+  - A log shorter than its cursor (restored from a backup) or a log that's gone means a full replay. Logs are append-only, so a restored log is always a prefix of the current one, and the length check catches it.
+  - The library lock (`.wop/app.lock`, Phase 4 §7) waits up to 3 seconds, because a copy that's closing (or the e2e runner's previous session) can still hold it for a moment. Reopening the library already open keeps the lock.
+  - The goal's Pages target accepts tenths; Words and Publications whole numbers.
+
 - **`tauri-plugin-single-instance` hands a second launch to the running app,** so `--backup-now` must be handled before the plugin is set up ([Phase 3 §6](docs/specs/phase-3-backups.md)).
 
 - **keyring 4 is an all-in-one crate for its CLI.** The library API is `keyring-core` plus a store crate; the app uses `zbus-secret-service-keyring-store` with `rt-tokio-crypto-rust`. Its calls block, so they run on plain threads, never on a Tokio worker (checked November 2026, keyring-core 1.1, store 1.0.1).
@@ -187,6 +209,11 @@ None of these block Phase 0. Each one needs checking against current documentati
 **Phase 3**
 - The manual checklist (`docs/qa/phase-3.md`) passes on Ubuntu 26.04 GNOME (Wayland), with the key deleted from the keyring instead of a clean account. KDE Plasma (Wayland and X11) and Fedora haven't been run.
 - The keyring, FAT hard-link and `systemd-analyze` tests only run fully in CI (the keyring one is `#[ignore]` locally, so it never touches a real keyring). The new CI step that runs them hasn't run yet.
+
+**Phase 4**
+- The manual checklist (`docs/qa/phase-4.md`) hasn't been run.
+- Whether clicking the reminder notification focuses the app (§6). `tauri-plugin-notification` has no click callback on Linux; GNOME and KDE may raise the app from the notification's desktop entry, which depends on the Phase 7 desktop file name. Check on both desktops.
+- `tauri-plugin-single-instance` (§7) isn't added yet. The library lock already refuses a second copy; the plugin would focus the running window instead. It talks over the session bus, so a development or e2e launch could be handed to a copy of the app the developer has open. Worth adding with the Phase 7 packaging work.
 
 **Phase 5**
 - The value Ghost's Admin API expects in the `Accept-Version` header.
