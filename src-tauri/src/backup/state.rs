@@ -50,6 +50,9 @@ pub struct LocalStatus {
     /// the first success.
     pub since: Option<String>,
     pub last_success: Option<String>,
+    /// The backup folder that success went to. Only there does a missing
+    /// base folder mean the wrong drive rather than a new folder.
+    pub success_location: Option<std::path::PathBuf>,
     pub last_attempt: Option<String>,
     pub last_kind: Option<String>,
     pub unavailable_since: Option<String>,

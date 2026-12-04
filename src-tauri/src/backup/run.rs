@@ -186,11 +186,12 @@ pub fn run<Z: TimeZone>(env: &Env<Z>, force: Option<Kind>) -> Outcome {
     outcome
 }
 
-/// Is the configured location usable? After a first success, a missing
+/// Is the configured location usable? After a success there, a missing
 /// backup folder means the wrong drive (or an empty mount point), not a fresh
-/// start, so nothing is written there.
+/// start, so nothing is written there. A newly chosen folder is fine.
 fn available(location: &Path, base: &Path, status: &LocalStatus) -> bool {
-    location.is_dir() && (base.is_dir() || status.last_success.is_none()) && writable(location)
+    let used_before = status.success_location.as_deref() == Some(location);
+    location.is_dir() && (base.is_dir() || !used_before) && writable(location)
 }
 
 fn run_at<Z: TimeZone>(
@@ -272,6 +273,7 @@ fn run_at<Z: TimeZone>(
                 problems: Vec::new(),
             });
             status.last_success = Some(ts(env.now));
+            status.success_location = Some(location.to_path_buf());
             status.last_kind = Some(kind.as_str().into());
             status.run_error = None;
             status.verify_error = None;
@@ -786,6 +788,27 @@ mod tests {
         let o = run(&env(&f, &s, t("2026-11-28T09:00:00Z")), None);
         assert!(matches!(o, Outcome::Unavailable { .. }), "{o:?}");
         assert!(!snapshot::base_dir(f.dest.path(), "L").exists());
+    }
+
+    #[test]
+    fn a_new_backup_folder_is_used_even_after_successes_elsewhere() {
+        let f = fixture();
+        let now = t("2026-11-28T01:00:00Z");
+        run(&env(&f, &settings(Some(f.dest.path())), now), None);
+        let other = f.dest.path().join("USB drive");
+        fs::create_dir_all(&other).unwrap();
+        let o = run(
+            &env(&f, &settings(Some(&other)), now + Duration::minutes(1)),
+            Some(Kind::Hourly),
+        );
+        assert!(matches!(o, Outcome::Done { .. }), "{o:?}");
+        // And once it has backups, it going missing counts as unplugged.
+        fs::remove_dir_all(snapshot::base_dir(&other, "L")).unwrap();
+        let o = run(
+            &env(&f, &settings(Some(&other)), now + Duration::hours(2)),
+            None,
+        );
+        assert!(matches!(o, Outcome::Unavailable { .. }), "{o:?}");
     }
 
     #[test]
