@@ -234,10 +234,12 @@ fn run_at<Z: TimeZone>(
     let mut state = LocationState::read(base);
     let kind = force.or_else(|| decide(&state, env.settings, &fp, env.now, &env.tz));
     // Nothing new to keep: the newest snapshot already holds this library.
-    let unchanged = kind.is_some_and(|k| k != Kind::PreRestore)
-        && state.fingerprint.as_deref() == Some(fp.as_str())
-        && has_good_snapshot(base);
+    let current = state.fingerprint.as_deref() == Some(fp.as_str()) && has_good_snapshot(base);
+    let unchanged = current && kind.is_some_and(|k| k != Kind::PreRestore);
     let Some(kind) = kind.filter(|_| !unchanged) else {
+        if current {
+            status.current_at = Some(ts(env.now));
+        }
         if unchanged && kind == Some(Kind::Daily) {
             state.last_daily = Some(ts(env.now));
             state.write(base)?;
@@ -688,6 +690,32 @@ mod tests {
         );
         assert!(matches!(o, Outcome::Done { .. }), "{o:?}");
         assert_eq!(snapshot::list(&base).len(), 2);
+    }
+
+    #[test]
+    fn finding_the_backup_current_is_recorded_but_pending_changes_are_not() {
+        let f = fixture();
+        let s = settings(Some(f.dest.path()));
+        let now = t("2026-11-28T01:00:00Z");
+        run(&env(&f, &s, now), None);
+        // Days later, the drive back and nothing changed: current as of now.
+        let later = now + Duration::hours(30);
+        assert_eq!(run(&env(&f, &s, later), None), Outcome::NothingToDo);
+        let status = LocalStatus::read(f.status.path(), "L");
+        assert_eq!(status.current_at.as_deref(), Some("2026-11-29T07:00:00Z"));
+        assert_eq!(status.last_success.as_deref(), Some("2026-11-28T01:00:00Z"));
+        // A change made within the hour after a backup waits for the next
+        // hourly run, and until then the backup isn't current.
+        fs::write(f.lib.path().join("new.md"), "# New\n").unwrap();
+        run(
+            &env(&f, &s, later + Duration::minutes(1)),
+            Some(Kind::Hourly),
+        );
+        fs::write(f.lib.path().join("newer.md"), "# Newer\n").unwrap();
+        let o = run(&env(&f, &s, later + Duration::minutes(10)), None);
+        assert_eq!(o, Outcome::NothingToDo);
+        let status = LocalStatus::read(f.status.path(), "L");
+        assert_eq!(status.current_at.as_deref(), Some("2026-11-29T07:00:00Z"));
     }
 
     #[test]

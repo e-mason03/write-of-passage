@@ -43,6 +43,7 @@ pub struct Status {
     pub location: Option<PathBuf>,
     pub running: bool,
     pub last_success: Option<String>,
+    pub current_at: Option<String>,
     pub overdue: Overdue,
     pub unavailable_since: Option<String>,
     pub fallback_last: Option<String>,
@@ -57,13 +58,14 @@ pub struct Status {
     pub snapshots: usize,
 }
 
+/// From the last success, or a later run that found the backup current;
+/// before any success, from the first attempt.
 pub fn overdue(local: &LocalStatus, now: DateTime<Utc>) -> Overdue {
-    let Some(from) = local
-        .last_success
-        .as_deref()
-        .or(local.since.as_deref())
-        .and_then(parse_ts)
-    else {
+    let backed_up = [&local.last_success, &local.current_at]
+        .into_iter()
+        .filter_map(|t| t.as_deref().and_then(parse_ts))
+        .max();
+    let Some(from) = backed_up.or_else(|| local.since.as_deref().and_then(parse_ts)) else {
         return Overdue::None;
     };
     let age = now - from;
@@ -125,6 +127,7 @@ pub fn status(
         location: settings.location.clone(),
         running,
         last_success: local.last_success.clone(),
+        current_at: local.current_at.clone(),
         overdue: if settings.location.is_some() && settings.enabled {
             overdue(local, now)
         } else {
@@ -347,6 +350,17 @@ mod tests {
         assert_eq!(overdue(&l, t("2026-11-30T11:00:00Z")), Overdue::None);
         l.since = Some("2026-11-27T10:00:00Z".into());
         assert_eq!(overdue(&l, t("2026-11-28T11:00:00Z")), Overdue::Amber);
+    }
+
+    #[test]
+    fn a_backup_confirmed_current_isnt_overdue() {
+        let l = LocalStatus {
+            last_success: Some("2026-11-27T10:00:00Z".into()),
+            current_at: Some("2026-11-30T10:00:00Z".into()),
+            ..Default::default()
+        };
+        assert_eq!(overdue(&l, t("2026-11-30T11:00:00Z")), Overdue::None);
+        assert_eq!(overdue(&l, t("2026-12-01T11:00:00Z")), Overdue::Amber);
     }
 
     #[test]

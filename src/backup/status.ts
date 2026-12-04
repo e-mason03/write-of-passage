@@ -57,6 +57,13 @@ export function badge(s: BackupStatus, now: Date): Badge {
       detail: `${last} Connect the drive and backups resume.`,
     };
   if (!s.last_success) return { text: "No backup yet", tone: "muted" };
+  // A later run found the newest backup still matching the library.
+  if (s.current_at && s.current_at > s.last_success)
+    return {
+      text: "Backup up to date",
+      tone: "ok",
+      detail: `${last} Nothing has changed since.`,
+    };
   return { text: `Backed up ${relative(s.last_success, now)}`, tone: "ok" };
 }
 

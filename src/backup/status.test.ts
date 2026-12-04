@@ -9,6 +9,7 @@ const base: BackupStatus = {
   location: "/media/b",
   running: false,
   last_success: "2026-11-28T11:55:00Z",
+  current_at: null,
   overdue: "none",
   unavailable_since: null,
   fallback_last: null,
@@ -35,6 +36,23 @@ describe("backup status", () => {
       text: "Backed up 5 min ago",
       tone: "ok",
     });
+  });
+
+  it("says the backup is up to date when a check found nothing new", () => {
+    const b = badge(
+      {
+        ...base,
+        last_success: "2026-11-26T12:00:00Z",
+        current_at: "2026-11-28T11:59:00Z",
+      },
+      now,
+    );
+    expect(b).toMatchObject({ text: "Backup up to date", tone: "ok" });
+    expect(b.detail).toBe("Last backup 2 days ago. Nothing has changed since.");
+    // An older check than the last backup changes nothing.
+    expect(
+      badge({ ...base, current_at: "2026-11-28T10:00:00Z" }, now).text,
+    ).toBe("Backed up 5 min ago");
   });
 
   it("puts problems and overdue warnings first", () => {

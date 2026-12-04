@@ -261,6 +261,8 @@ export interface BackupStatus {
   location: string | null;
   running: boolean;
   last_success: string | null;
+  /** When a run last found the newest backup matching the library. */
+  current_at: string | null;
   overdue: "none" | "amber" | "red";
   unavailable_since: string | null;
   fallback_last: string | null;
