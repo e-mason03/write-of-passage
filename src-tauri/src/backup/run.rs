@@ -22,7 +22,10 @@ const TEST_RESTORE_EVERY: Duration = Duration::days(7);
 const FAILED_KEEP: Duration = Duration::days(30);
 pub const LOCK_FILE: &str = ".lock";
 pub const LIBRARY_LOCK: &str = "backup.lock";
-const LOCK_TRIES: u32 = 20;
+/// How long a lock is retried before the run counts as busy.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+/// After a backup fails its check twice, the next scheduled try waits this long.
+const RETRY_AFTER: Duration = Duration::hours(1);
 
 /// Where a run reads and writes.
 #[derive(Debug, Clone)]
@@ -90,6 +93,15 @@ pub fn decide<Tz: TimeZone>(
     now: DateTime<Utc>,
     tz: &Tz,
 ) -> Option<Kind> {
+    let last_success = state.last_success.as_deref().and_then(parse_ts);
+    let failed_recently = state
+        .last_failed
+        .as_deref()
+        .and_then(parse_ts)
+        .is_some_and(|f| now - f < RETRY_AFTER && last_success.is_none_or(|s| s < f));
+    if failed_recently {
+        return None;
+    }
     let local = now.with_timezone(tz);
     let ran_today = state
         .last_daily
@@ -123,28 +135,54 @@ pub fn lock(root: &Path, base: &Path) -> io::Result<Option<Locks>> {
         root.join(crate::library::MARKER_DIR).join(LIBRARY_LOCK),
         base.join(LOCK_FILE),
     ] {
-        let f = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&p)?;
-        // A forked child can hold a copy of a just-released lock until it
-        // execs, so wait briefly before calling it busy.
-        let mut tries = 0;
-        loop {
-            match f.try_lock() {
-                Ok(()) => break,
-                Err(fs::TryLockError::WouldBlock) if tries < LOCK_TRIES => {
-                    tries += 1;
-                    std::thread::sleep(std::time::Duration::from_millis(25));
-                }
-                Err(fs::TryLockError::WouldBlock) => return Ok(None),
-                Err(fs::TryLockError::Error(e)) => return Err(e),
-            }
+        match lock_file(&p, LOCK_WAIT)? {
+            Some(f) => files.push(f),
+            None => return Ok(None),
         }
-        files.push(f);
     }
     Ok(Some(Locks { _files: files }))
+}
+
+/// The library's backup lock alone, waiting up to `wait` for a running
+/// backup to finish: a whole-library restore holds it while it swaps files.
+pub fn lock_library(root: &Path, wait: std::time::Duration) -> io::Result<Option<File>> {
+    fs::create_dir_all(root.join(crate::library::MARKER_DIR))?;
+    lock_file(
+        &root.join(crate::library::MARKER_DIR).join(LIBRARY_LOCK),
+        wait,
+    )
+}
+
+/// Held while a run reads and writes the library's local status, so
+/// overlapping runs (the app, "Back up now", the timer) can't undo each other.
+pub fn status_lock(dir: &Path, library_id: &str) -> io::Result<Option<File>> {
+    fs::create_dir_all(dir)?;
+    lock_file(
+        &dir.join(format!("backup-status-{library_id}.lock")),
+        LOCK_WAIT,
+    )
+}
+
+/// An exclusive lock on `path`, retried until `wait` runs out. A forked
+/// child can hold a copy of a just-released lock until it execs, so even a
+/// short wait matters.
+fn lock_file(path: &Path, wait: std::time::Duration) -> io::Result<Option<File>> {
+    let f = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Ok(Some(f)),
+            Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+            Err(fs::TryLockError::WouldBlock) => return Ok(None),
+            Err(fs::TryLockError::Error(e)) => return Err(e),
+        }
+    }
 }
 
 fn writable(dir: &Path) -> bool {
@@ -161,6 +199,15 @@ pub fn run<Z: TimeZone>(env: &Env<Z>, force: Option<Kind>) -> Outcome {
     }
     let Some(location) = env.settings.location.as_deref() else {
         return Outcome::NotConfigured;
+    };
+    let _status_lock = match status_lock(env.status_dir, env.library_id) {
+        Ok(Some(l)) => l,
+        Ok(None) => return Outcome::Busy,
+        Err(e) => {
+            return Outcome::Failed {
+                message: e.to_string(),
+            };
+        }
     };
     let mut status = LocalStatus::read(env.status_dir, env.library_id);
     status.since.get_or_insert_with(|| ts(env.now));
@@ -289,6 +336,7 @@ fn run_at<Z: TimeZone>(
             }
         }
         Err(problems) => {
+            state.last_failed = Some(ts(env.now));
             state.last_verify = Some(Check {
                 at: ts(env.now),
                 snapshot: snapshot::name(env.now, kind),
@@ -306,16 +354,7 @@ fn run_at<Z: TimeZone>(
         }
     };
     state.write(base)?;
-    rotate(
-        base,
-        env.now,
-        &env.tz,
-        if recipient.is_some() {
-            rotation::ENCRYPTED
-        } else {
-            rotation::DEFAULT
-        },
-    )?;
+    rotate(base, env.now, &env.tz)?;
     test_restore_if_due(env, base, &mut state, status)?;
     state.write(base)?;
     prune_fallback(env);
@@ -382,37 +421,51 @@ fn attempt<Z: TimeZone>(
 
 fn mark_failed(path: &Path) {
     let name = file_name(path);
-    let failed = match name.strip_suffix(snapshot::ENCRYPTED_EXT) {
+    let encrypted = name.strip_suffix(snapshot::ENCRYPTED_EXT);
+    let failed = match encrypted {
         Some(stem) => format!("{stem}{FAILED}{}", snapshot::ENCRYPTED_EXT),
         None => format!("{name}{FAILED}"),
     };
-    if let Err(e) = fs::rename(path, path.with_file_name(failed)) {
+    if let Err(e) = fs::rename(path, path.with_file_name(&failed)) {
         tracing::warn!(error = %e, "couldn't mark a failed snapshot");
+        return;
+    }
+    // An archive's checksum file goes with it, so removing it later finds both.
+    if encrypted.is_some() {
+        let sum = path.with_file_name(format!("{name}.sha256"));
+        if sum.exists()
+            && let Err(e) = fs::rename(&sum, path.with_file_name(format!("{failed}.sha256")))
+        {
+            tracing::warn!(error = %e, "couldn't rename a failed archive's checksum");
+        }
     }
 }
 
-/// GFS rotation (spec §3.5). Failed snapshots don't count, and go after 30 days.
-pub fn rotate<Z: TimeZone>(
-    base: &Path,
-    now: DateTime<Utc>,
-    tz: &Z,
-    tiers: rotation::Tiers,
-) -> io::Result<usize> {
+/// GFS rotation (spec §3.5). Unencrypted snapshots and encrypted archives
+/// each keep their own tiers, so turning encryption on or off never prunes
+/// the other kind early. Failed snapshots don't count, and go after 30 days.
+pub fn rotate<Z: TimeZone>(base: &Path, now: DateTime<Utc>, tz: &Z) -> io::Result<usize> {
     let all = snapshot::list(base);
     let (good, failed): (Vec<_>, Vec<_>) = all.into_iter().partition(|(_, n)| !n.failed);
-    let snaps: Vec<Snap> = good
-        .iter()
-        .map(|(_, n)| Snap {
-            at: n.at,
-            kind: n.kind,
-        })
-        .collect();
-    let keep = rotation::keep(&snaps, now, tz, tiers);
     let mut removed = 0;
-    for ((path, _), k) in good.iter().zip(keep) {
-        if !k {
-            snapshot::remove(path)?;
-            removed += 1;
+    for (encrypted, tiers) in [(false, rotation::DEFAULT), (true, rotation::ENCRYPTED)] {
+        let group: Vec<_> = good
+            .iter()
+            .filter(|(_, n)| n.encrypted == encrypted)
+            .collect();
+        let snaps: Vec<Snap> = group
+            .iter()
+            .map(|(_, n)| Snap {
+                at: n.at,
+                kind: n.kind,
+            })
+            .collect();
+        let keep = rotation::keep(&snaps, now, tz, tiers);
+        for ((path, _), k) in group.into_iter().zip(keep) {
+            if !k {
+                snapshot::remove(path)?;
+                removed += 1;
+            }
         }
     }
     for (path, n) in failed {
@@ -441,7 +494,7 @@ fn test_restore_if_due<Z: TimeZone>(
     let Some((dir, _)) = snapshot::list(base)
         .into_iter()
         .rev()
-        .find(|(_, n)| n.kind == Kind::Daily && !n.failed && !n.encrypted)
+        .find(|(_, n)| matches!(n.kind, Kind::Hourly | Kind::Daily) && !n.failed && !n.encrypted)
     else {
         return Ok(());
     };
@@ -475,10 +528,9 @@ fn fallback<Z: TimeZone>(env: &Env<Z>, status: &mut LocalStatus) -> io::Result<O
     snapshot::clean_partials(&base);
     let today = env.now.with_timezone(&env.tz).date_naive();
     let existing = snapshot::list(&base);
-    if existing
-        .iter()
-        .any(|(_, n)| !n.failed && n.at.with_timezone(&env.tz).date_naive() == today)
-    {
+    if existing.iter().any(|(_, n)| {
+        !n.failed && n.kind != Kind::PreRestore && n.at.with_timezone(&env.tz).date_naive() == today
+    }) {
         return Ok(status.fallback_last.clone());
     }
     let plan = Plan {
@@ -499,9 +551,10 @@ fn fallback<Z: TimeZone>(env: &Env<Z>, status: &mut LocalStatus) -> io::Result<O
         });
         return Ok(None);
     }
+    // Pre-restore copies kept here don't count: they stay for their 30 days.
     let good: Vec<_> = snapshot::list(&base)
         .into_iter()
-        .filter(|(_, n)| !n.failed)
+        .filter(|(_, n)| !n.failed && n.kind != Kind::PreRestore)
         .collect();
     for (p, _) in good.iter().take(good.len().saturating_sub(FALLBACK_KEEP)) {
         snapshot::remove(p)?;
@@ -516,7 +569,12 @@ fn prune_fallback<Z: TimeZone>(env: &Env<Z>) {
     let Some(dir) = env.fallback_dir else { return };
     let base = snapshot::base_dir(dir, env.library_id);
     for (p, n) in snapshot::list(&base) {
-        if env.now - n.at > FALLBACK_PRUNE_AFTER
+        let keep_for = if n.kind == Kind::PreRestore {
+            Duration::days(rotation::PRE_RESTORE_DAYS)
+        } else {
+            FALLBACK_PRUNE_AFTER
+        };
+        if env.now - n.at > keep_for
             && let Err(e) = snapshot::remove(&p)
         {
             tracing::warn!(error = %e, "couldn't prune a fallback snapshot");
@@ -760,6 +818,168 @@ mod tests {
             Some(Kind::PreRestore),
         );
         assert!(matches!(o, Outcome::Done { .. }), "{o:?}");
+    }
+
+    #[test]
+    fn the_weekly_test_restore_uses_hourly_snapshots_too() {
+        let f = fixture();
+        let s = settings(Some(f.dest.path()));
+        // 01:00 London: an hourly backup, and no daily yet.
+        let o = run(&env(&f, &s, t("2026-11-28T01:00:00Z")), None);
+        assert!(
+            matches!(
+                o,
+                Outcome::Done {
+                    kind: Kind::Hourly,
+                    ..
+                }
+            ),
+            "{o:?}"
+        );
+        let st = LocationState::read(&snapshot::base_dir(f.dest.path(), "L"));
+        let check = st.last_test_restore.expect("a test restore ran");
+        assert!(check.ok, "{check:?}");
+        assert!(check.snapshot.ends_with("_hourly"));
+    }
+
+    #[test]
+    fn a_failed_backup_waits_an_hour_before_trying_again() {
+        let s = settings(None);
+        let st = LocationState {
+            last_success: Some("2026-11-28T00:00:00Z".into()),
+            last_daily: Some("2026-11-28T03:00:00Z".into()),
+            fingerprint: Some("old".into()),
+            last_failed: Some("2026-11-28T09:00:00Z".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            decide(&st, &s, "new", t("2026-11-28T09:01:00Z"), &London),
+            None
+        );
+        assert_eq!(
+            decide(&st, &s, "new", t("2026-11-28T09:59:00Z"), &London),
+            None
+        );
+        assert_eq!(
+            decide(&st, &s, "new", t("2026-11-28T10:00:00Z"), &London),
+            Some(Kind::Hourly)
+        );
+        // A due daily waits too.
+        let next_day = t("2026-11-29T03:30:00Z");
+        let failed_then = LocationState {
+            last_failed: Some("2026-11-29T03:10:00Z".into()),
+            ..st.clone()
+        };
+        assert_eq!(decide(&failed_then, &s, "new", next_day, &London), None);
+    }
+
+    #[test]
+    fn a_run_while_another_holds_the_status_is_busy_and_leaves_it_alone() {
+        let f = fixture();
+        let s = settings(Some(f.dest.path()));
+        let _held = status_lock(f.status.path(), "L").unwrap().unwrap();
+        let o = run(&env(&f, &s, t("2026-11-28T01:00:00Z")), None);
+        assert_eq!(o, Outcome::Busy);
+        assert!(!LocalStatus::path(f.status.path(), "L").exists());
+    }
+
+    #[test]
+    fn the_library_lock_waits_for_a_running_backup() {
+        let f = fixture();
+        let base = snapshot::base_dir(f.dest.path(), "L");
+        fs::create_dir_all(&base).unwrap();
+        let held = lock(f.lib.path(), &base).unwrap().unwrap();
+        assert!(
+            lock_library(f.lib.path(), std::time::Duration::from_millis(100))
+                .unwrap()
+                .is_none()
+        );
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(held);
+        });
+        assert!(
+            lock_library(f.lib.path(), std::time::Duration::from_secs(5))
+                .unwrap()
+                .is_some()
+        );
+        release.join().unwrap();
+    }
+
+    #[test]
+    fn a_failed_encrypted_archive_takes_its_checksum_file_along() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = format!(
+            "{}{}",
+            snapshot::name(t("2026-11-28T01:00:00Z"), Kind::Hourly),
+            snapshot::ENCRYPTED_EXT
+        );
+        let archive = dir.path().join(&name);
+        fs::write(&archive, b"x").unwrap();
+        fs::write(dir.path().join(format!("{name}.sha256")), b"sum").unwrap();
+        mark_failed(&archive);
+        let mut left: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left.len(), 2, "{left:?}");
+        assert!(left.iter().all(|n| n.contains(FAILED)), "{left:?}");
+        let failed = snapshot::list(dir.path()).into_iter().next().unwrap().0;
+        snapshot::remove(&failed).unwrap();
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn rotation_keeps_unencrypted_snapshots_by_their_own_limits() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = t("2026-11-28T12:00:00Z");
+        // Ten months back, one unencrypted snapshot a month.
+        for m in 1..=10 {
+            let at = now.checked_sub_months(chrono::Months::new(m)).unwrap();
+            fs::create_dir(dir.path().join(snapshot::name(at, Kind::Daily))).unwrap();
+        }
+        // Encryption was turned on today.
+        let enc = format!(
+            "{}{}",
+            snapshot::name(now, Kind::Hourly),
+            snapshot::ENCRYPTED_EXT
+        );
+        fs::write(dir.path().join(enc), b"x").unwrap();
+        rotate(dir.path(), now, &London).unwrap();
+        let plain = snapshot::list(dir.path())
+            .into_iter()
+            .filter(|(_, n)| !n.encrypted)
+            .count();
+        assert_eq!(plain, 10);
+    }
+
+    #[test]
+    fn a_pre_restore_copy_on_this_computer_is_kept_for_30_days() {
+        let f = fixture();
+        let gone = f.dest.path().join("unplugged");
+        let s = settings(Some(&gone));
+        let start = t("2026-11-28T01:00:00Z");
+        let fb = snapshot::base_dir(f.fallback.path(), "L");
+        fs::create_dir_all(&fb).unwrap();
+        let pre = snapshot::name(start, Kind::PreRestore);
+        fs::create_dir(fb.join(&pre)).unwrap();
+        run(&env(&f, &s, start), None);
+        // A week of fallback dailies while the drive is away.
+        for day in 1..8 {
+            run(
+                &env(&f, &s, start + Duration::days(day) + Duration::hours(2)),
+                None,
+            );
+        }
+        assert!(fb.join(&pre).exists(), "pushed out by the fallback dailies");
+        // The drive comes back: older fallback copies go, the pre-restore stays.
+        fs::create_dir_all(&gone).unwrap();
+        run(&env(&f, &s, start + Duration::days(20)), None);
+        assert!(fb.join(&pre).exists(), "pruned after 7 days");
+        run(&env(&f, &s, start + Duration::days(31)), None);
+        assert!(!fb.join(&pre).exists(), "kept past its 30 days");
     }
 
     #[test]

@@ -30,6 +30,8 @@ pub struct LocationState {
     pub fingerprint: Option<String>,
     pub last_verify: Option<Check>,
     pub last_test_restore: Option<Check>,
+    /// When a backup last failed its check twice; the next try waits an hour.
+    pub last_failed: Option<String>,
 }
 
 /// A problem the UI keeps showing until it's resolved (spec §4: never only a log line).

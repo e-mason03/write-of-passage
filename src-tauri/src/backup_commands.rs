@@ -1,7 +1,8 @@
 //! Tauri commands for backups, restore and secrets (Phase 3).
 
 use crate::backup::manifest::{Kind, Manifest};
-use crate::backup::restore::{self, Listed, OpenError, Opened, SnapNode};
+use crate::backup::restore::{self, Listed, OpenError, Opened, ReplaceError, SnapNode};
+use crate::backup::run;
 use crate::backup::run::Outcome;
 use crate::backup::service::{self, Context, LocationCheck, Scheduler, Status, Timer};
 use crate::backup::{snapshot, state, systemd};
@@ -17,6 +18,9 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State};
+
+/// How long a whole-library restore waits for a running backup to finish.
+const RESTORE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 fn failed(message: impl Into<String>) -> AppError {
     AppError::new(ErrorCode::BackupFailed, message)
@@ -428,6 +432,9 @@ pub async fn backup_restore_into(app: AppHandle) -> AppResult<LibraryInfo> {
     let app2 = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         restore::restore_into(&target, &o).map_err(|e| {
+            let e = match e {
+                ReplaceError::Unchanged(e) | ReplaceError::Partial(e) => e,
+            };
             if e.kind() == std::io::ErrorKind::AlreadyExists {
                 failed(format!(
                     "{} has files in it, so nothing was restored. Move them somewhere else first.",
@@ -457,47 +464,37 @@ pub async fn backup_restore_library(app: AppHandle) -> AppResult<LibraryInfo> {
     let info = lock(&state.library_info)?
         .clone()
         .ok_or_else(|| AppError::new(ErrorCode::LibraryNotOpen, "No library is open."))?;
-    let mut ctx = context(&app, &state)?;
+    let ctx = context(&app, &state)?;
     let app2 = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let pre = service::run_once(&ctx, Some(Kind::PreRestore));
-        if !matches!(pre, Outcome::Done { .. }) {
-            // The location may be gone (a new machine, an unplugged drive):
-            // keep the pre-restore copy on this computer instead.
-            let fallback = ctx
-                .fallback_dir
-                .clone()
-                .ok_or_else(|| failed("There's nowhere to keep a copy of the current library."))?;
-            // Before any success there, a missing folder there counts as an
-            // unplugged drive, so make it.
-            std::fs::create_dir_all(snapshot::base_dir(&fallback, &info.library_id.to_string()))
-                .map_err(|e| {
-                    failed(format!(
-                        "There's nowhere to keep a copy of the current library: {e}"
-                    ))
-                })?;
-            let mut s = (ctx.settings)();
-            s.location = Some(fallback);
-            s.encrypt = false;
-            ctx.settings = Arc::new(move || s.clone());
-            let again = service::run_once(&ctx, Some(Kind::PreRestore));
-            if !matches!(again, Outcome::Done { .. }) {
-                tracing::error!(?pre, ?again, "pre-restore backup failed");
-                return Err(failed(
-                    "A copy of the current library couldn't be made, so nothing was restored.",
-                ));
-            }
-        }
+        service::pre_restore(&ctx).map_err(failed)?;
         let state = app2.state::<AppState>();
         stop_library(&state)?;
-        let replaced = restore::replace_library(&info.path, &o);
+        // A backup that was already running finishes first, and none starts
+        // while the files are swapped.
+        let held = run::lock_library(&info.path, RESTORE_LOCK_WAIT);
+        let replaced = match held {
+            Ok(Some(_lock)) => restore::replace_library(&info.path, &o),
+            Ok(None) => Err(ReplaceError::Unchanged(std::io::Error::other(
+                "a backup is still running",
+            ))),
+            Err(e) => Err(ReplaceError::Unchanged(e)),
+        };
         if let Err(e) = &replaced {
-            tracing::error!(error = %e, "library restore failed");
+            tracing::error!(error = ?e, "library restore failed");
         }
         // Reopen whatever is there now, so the window never sits without a library.
         let reopened = crate::library::open(&info.path)
             .and_then(|i| start_library(&app2, &state, &i.path).map(|()| i));
-        replaced.map_err(|_| failed("The restore didn't finish. Your library wasn't changed."))?;
+        replaced.map_err(|e| match e {
+            ReplaceError::Unchanged(_) => {
+                failed("The restore didn't finish. Your library wasn't changed.")
+            }
+            ReplaceError::Partial(_) => failed(
+                "The restore didn't finish, and the library may be incomplete. \
+                 The pre-restore backup in Restore… has it as it was.",
+            ),
+        })?;
         reopened
     })
     .await
@@ -554,7 +551,7 @@ pub struct RecoveryKey {
 #[tauri::command]
 pub fn backup_encryption_enable(state: State<AppState>) -> AppResult<RecoveryKey> {
     let s = secrets(&state)?;
-    let (recipient, key) = service::new_identity(&s).map_err(secrets_err)?;
+    let (recipient, key) = service::encryption_identity(&s).map_err(secrets_err)?;
     let settings = lock(&state.settings)?
         .update(json!({ "backup": { "encrypt": true, "recipient": recipient } }))?;
     Ok(RecoveryKey {

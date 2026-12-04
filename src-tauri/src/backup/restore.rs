@@ -316,78 +316,133 @@ pub fn tree(library: &Path) -> io::Result<Vec<SnapNode>> {
     Ok(out)
 }
 
-/// Replaces the library's contents with a snapshot's (spec §5). Hidden
-/// top-level entries other than `.wop` (a `.git` folder, a sync tool's
-/// marker) are left alone. The index is removed, to be rebuilt. The snapshot
-/// is copied in first, so if that fails the library is left as it was.
-pub fn replace_library(root: &Path, opened: &Opened) -> io::Result<()> {
-    const STAGE: &str = ".wop-restore";
+/// How a whole-library restore went wrong.
+#[derive(Debug)]
+pub enum ReplaceError {
+    /// Nothing changed: it failed before the swap, or the swap was undone.
+    Unchanged(io::Error),
+    /// The swap failed and couldn't be undone; the library may be incomplete.
+    Partial(io::Error),
+}
+
+const STAGE: &str = ".wop-restore";
+const ASIDE: &str = ".wop-replaced";
+
+/// What a restore swaps, relative to `dir`: top-level entries, and the
+/// contents of `.wop` except the locks. Hidden entries other than `.wop` (a
+/// `.git` folder, a sync tool's marker) and the restore's own folders stay.
+fn swapped(dir: &Path) -> io::Result<Vec<PathBuf>> {
     let marker = crate::library::MARKER_DIR;
     let locks = [super::run::LIBRARY_LOCK, "app.lock"];
-    let kept = |n: &str| n.starts_with('.') && n != marker;
-    fs::create_dir_all(root)?;
-    let stage = root.join(STAGE);
-    if stage.exists() {
-        remove_any(&stage)?;
-    }
-    if let Err(e) = files::copy_tree(&opened.library(), &stage) {
-        let _ = fs::remove_dir_all(&stage);
-        return Err(e);
-    }
-    for e in fs::read_dir(root)?.flatten() {
+    let mut out = Vec::new();
+    for e in fs::read_dir(dir)?.flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
-        if n == STAGE || kept(&n) {
+        if n == STAGE || n == ASIDE || (n.starts_with('.') && n != marker) {
             continue;
         }
         if n == marker && e.path().is_dir() {
             for inner in fs::read_dir(e.path())?.flatten() {
-                if !locks.contains(&inner.file_name().to_string_lossy().as_ref()) {
-                    remove_any(&inner.path())?;
+                let name = inner.file_name().to_string_lossy().into_owned();
+                if !locks.contains(&name.as_str()) {
+                    out.push(Path::new(marker).join(name));
                 }
             }
         } else {
-            remove_any(&e.path())?;
+            out.push(PathBuf::from(n));
         }
     }
-    for e in fs::read_dir(&stage)?.flatten() {
-        let n = e.file_name().to_string_lossy().into_owned();
-        if kept(&n) {
-            continue;
-        }
-        if n == marker {
-            fs::create_dir_all(root.join(marker))?;
-            for inner in fs::read_dir(e.path())?.flatten() {
-                let name = inner.file_name();
-                if !locks.contains(&name.to_string_lossy().as_ref()) {
-                    fs::rename(inner.path(), root.join(marker).join(name))?;
-                }
+    Ok(out)
+}
+
+/// Moves each of `rels` from `from` to `to`. On failure, says how many moved.
+fn move_all(
+    rels: &[PathBuf],
+    from: &Path,
+    to: &Path,
+    point: &str,
+) -> Result<(), (usize, io::Error)> {
+    let _ = point;
+    fs::create_dir_all(to.join(crate::library::MARKER_DIR)).map_err(|e| (0, e))?;
+    for (i, r) in rels.iter().enumerate() {
+        #[cfg(feature = "failpoints")]
+        fail::fail_point!(point, |_| Err((i, io::Error::other("failpoint"))));
+        fs::rename(from.join(r), to.join(r)).map_err(|e| (i, e))?;
+    }
+    Ok(())
+}
+
+/// Replaces the library's contents with a snapshot's (spec §5). The index is
+/// removed, to be rebuilt. The snapshot is copied in first; then the current
+/// contents move aside and the copy moves in, and if either step fails the
+/// moves are undone, so the library is never left half restored.
+pub fn replace_library(root: &Path, opened: &Opened) -> Result<(), ReplaceError> {
+    use ReplaceError::{Partial, Unchanged};
+    fs::create_dir_all(root).map_err(Unchanged)?;
+    let (stage, aside) = (root.join(STAGE), root.join(ASIDE));
+    if aside.exists() {
+        return Err(Unchanged(io::Error::other(format!(
+            "an earlier restore didn't finish; the library as it was is in {}",
+            aside.display()
+        ))));
+    }
+    if stage.exists() {
+        remove_any(&stage).map_err(Unchanged)?;
+    }
+    if let Err(e) = files::copy_tree(&opened.library(), &stage) {
+        let _ = fs::remove_dir_all(&stage);
+        return Err(Unchanged(e));
+    }
+    let out = swapped(root).map_err(Unchanged)?;
+    let inn = swapped(&stage).map_err(Unchanged)?;
+    if let Err((moved, e)) = move_all(&out, root, &aside, "backup::restore-move-aside") {
+        let undone = move_all(&out[..moved], &aside, root, "");
+        return Err(match undone {
+            Ok(()) => {
+                let _ = fs::remove_dir_all(&aside);
+                let _ = fs::remove_dir_all(&stage);
+                Unchanged(e)
             }
-        } else {
-            fs::rename(e.path(), root.join(&n))?;
+            Err(_) => Partial(e),
+        });
+    }
+    if let Err((moved, e)) = move_all(&inn, &stage, root, "backup::restore-move-in") {
+        let new_back = move_all(&inn[..moved], root, &stage, "");
+        let old_back = new_back.is_ok().then(|| move_all(&out, &aside, root, ""));
+        return Err(match old_back {
+            Some(Ok(())) => {
+                let _ = fs::remove_dir_all(&aside);
+                let _ = fs::remove_dir_all(&stage);
+                Unchanged(e)
+            }
+            _ => Partial(e),
+        });
+    }
+    for dir in [&aside, &stage] {
+        if let Err(e) = fs::remove_dir_all(dir) {
+            tracing::warn!(error = %e, "couldn't tidy up after a restore");
         }
     }
-    fs::remove_dir_all(&stage)?;
     for suffix in ["", "-wal", "-shm"] {
         let mut p = crate::storage::index::path(root).into_os_string();
         p.push(suffix);
         let _ = fs::remove_file(PathBuf::from(p));
     }
-    files::sync_dir(root)
+    files::sync_dir(root).map_err(Partial)
 }
 
 /// Restores a snapshot into a folder that has no library in it any more
 /// (the first-run screen, after the library was deleted). Anything but a
 /// leftover `.wop` folder counts as someone's files, so it's refused.
-pub fn restore_into(root: &Path, opened: &Opened) -> io::Result<()> {
+pub fn restore_into(root: &Path, opened: &Opened) -> Result<(), ReplaceError> {
     if let Ok(entries) = fs::read_dir(root) {
         let busy = entries
             .flatten()
             .any(|e| !e.file_name().to_string_lossy().starts_with('.'));
         if busy {
-            return Err(io::Error::new(
+            return Err(ReplaceError::Unchanged(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 "the folder has files in it",
-            ));
+            )));
         }
     }
     replace_library(root, opened)
@@ -582,6 +637,38 @@ mod tests {
             !names.iter().any(|n| n.starts_with(".wop-restore")),
             "{names:?}"
         );
+    }
+
+    /// Moving the restored files in fails after the first one: everything is
+    /// put back, so the library really is unchanged.
+    #[cfg(feature = "failpoints")]
+    #[test]
+    fn a_restore_that_fails_mid_swap_puts_the_library_back() {
+        let lib = snapshot::tests::library();
+        let dest = tempfile::tempdir().unwrap();
+        let opened = open(&snapshot_of(lib.path(), dest.path()), None, dest.path()).unwrap();
+        fs::write(
+            lib.path().join("Essays/Newer.md"),
+            "Written after the backup\n",
+        )
+        .unwrap();
+        let before = files::walk(lib.path()).unwrap();
+        let scenario = fail::FailScenario::setup();
+        fail::cfg("backup::restore-move-in", "1*off->return").unwrap();
+        let result = replace_library(lib.path(), &opened);
+        scenario.teardown();
+        assert!(
+            matches!(result, Err(ReplaceError::Unchanged(_))),
+            "{result:?}"
+        );
+        let rels = |v: &[files::LibFile]| v.iter().map(|f| f.rel.clone()).collect::<Vec<_>>();
+        assert_eq!(rels(&files::walk(lib.path()).unwrap()), rels(&before));
+        let names: Vec<_> = fs::read_dir(lib.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(!names.iter().any(|n| n.starts_with(".wop-re")), "{names:?}");
     }
 
     #[test]

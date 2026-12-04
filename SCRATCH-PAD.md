@@ -30,6 +30,17 @@ A running log of important project discoveries, improvements, and ideas.
   - Choosing a new backup folder after any earlier success (QA step 4: a same-disk folder, then a USB drive) gave "The backup folder isn't available": the unplugged-drive rule treated any missing base folder as the wrong drive once the library had ever backed up. The status file now records which folder the last success went to (`success_location`), and only that folder gets the rule.
   - On NVIDIA's proprietary driver (GTX 1080 Ti, Wayland), WebKitGTK's DMA-BUF renderer left bands of the window unpainted whenever it regained focus (Alt+Tab, or the folder dialog closing), which also hid the backup folder messages. `WEBKIT_DISABLE_DMABUF_RENDERER=1` fixed it, so `main` now sets it when `/proc/driver/nvidia/version` exists, unless the user already set it; the log says when it did.
   - With unchanged libraries no longer getting new snapshots, a drive that came back after a day or more with nothing changed left the badge amber or red for good: "overdue" counted only from the last new snapshot. A run that finds the newest snapshot still matching the library now records `current_at`; overdue counts from the later of the two, and the badge says "Backup up to date". A change still waiting for its hourly run doesn't count.
+  - **Found by the /ship review of the Phase 3 branch:**
+    - A whole-library restore with the drive unplugged recorded its fallback pre-restore copy as a success, so the next run treated the drive's empty mount point as a new folder and backed up onto the system disk. The fallback pre-restore now runs with a throwaway status (`service::pre_restore`).
+    - Turning encryption off and on again overwrote the stored identity, stranding earlier archives. `encryption_identity` reuses the stored one.
+    - With unchanged libraries skipping their daily snapshot, the weekly test restore (dailies only) almost never ran. It now uses the newest good unencrypted hourly or daily.
+    - Rotation applied the encrypted limits (6 months) to old unencrypted snapshots as soon as encryption was turned on. Each format now keeps its own tiers.
+    - A backup failing its check twice was retried every minute, writing two full `_FAILED` copies each time. `last_failed` holds the next scheduled try off for an hour.
+    - A restore failing mid-swap said "Your library wasn't changed" over a half-replaced library. The current contents now move aside (`.wop-replaced`) and the swap is undone on failure; only an undo that fails is reported as incomplete.
+    - Pre-restore copies kept on this computer were pruned by the fallback rules (3 copies, 7 days); they now stay their 30 days.
+    - Overlapping runs could write back stale local status: a status lock (`backup-status-<id>.lock`) now covers the read-modify-write.
+    - A scheduled backup already running during a whole-library restore could snapshot a half-swapped library. The restore waits for and holds the library's backup lock while it swaps.
+    - A failed encrypted archive left its `.sha256` behind; it's renamed along with the archive now.
   - `color-scheme` was always `dark light`, so native controls (the block-style menu) were drawn dark in light mode. The theme controller now sets it to the resolved variant. Checkboxes are drawn in CSS so they use the theme fill with a centred tick.
 
 - **Found by CI on the Phase 2 pull request:**
@@ -171,6 +182,7 @@ None of these block Phase 0. Each one needs checking against current documentati
 - The manual checklist (`docs/qa/phase-2.md`) passes except its X11 steps, which need a VM and are deferred to the end of the project.
 - A rename box in the tree resets to the old name if a refresh shifts the rows while it's open, because rows are drawn by position. Worth fixing if it shows up in real use (for example while a sync tool is writing to the library).
 - The e2e tests check behaviour in the DOM; hover tooltips, the bubble menu's position and focus-mode dimming are only checked by hand.
+- The editor e2e spec failed once in about a dozen release-build runs (December 2026): Ctrl+] didn't size "big", so the saved Markdown lacked `{.size-lg}`. Two reruns passed. Probably a keystroke landing before the editor's handler is ready; worth a wait in the spec if it recurs in CI.
 
 **Phase 3**
 - The manual checklist (`docs/qa/phase-3.md`) passes on Ubuntu 26.04 GNOME (Wayland), with the key deleted from the keyring instead of a clean account. KDE Plasma (Wayland and X11) and Fedora haven't been run.

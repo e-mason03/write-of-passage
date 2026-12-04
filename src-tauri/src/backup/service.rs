@@ -196,6 +196,21 @@ pub fn new_identity(secrets: &Secrets) -> secrets::Result<(String, Secret)> {
     Ok((id.to_public().to_string(), key))
 }
 
+/// The identity for turning encryption on: the stored one if there is one,
+/// so archives made before encryption was last turned off still open with
+/// it, otherwise a new one. Returns its public key and the identity itself,
+/// which the UI shows as the recovery key.
+pub fn encryption_identity(secrets: &Secrets) -> secrets::Result<(String, Secret)> {
+    if let Some(key) = secrets.get(secrets::BACKUP_IDENTITY)?
+        && let Some(id) = key
+            .expose_str()
+            .and_then(|k| k.parse::<age::x25519::Identity>().ok())
+    {
+        return Ok((id.to_public().to_string(), key));
+    }
+    new_identity(secrets)
+}
+
 /// The backup identity, from the secret store or a typed recovery key.
 pub fn identity(
     secrets: Option<&Secrets>,
@@ -254,6 +269,42 @@ pub struct Context {
     pub running: Arc<AtomicBool>,
 }
 
+/// The `pre-restore` snapshot before a whole-library restore (spec §5). If
+/// the backup location is gone (a new machine, an unplugged drive), the copy
+/// is kept on this computer instead, recorded in a throwaway status so the
+/// location's own record (where backups went, since when it's been missing)
+/// stays as it was.
+pub fn pre_restore(ctx: &Context) -> Result<(), String> {
+    let pre = run_once(ctx, Some(Kind::PreRestore));
+    if matches!(pre, Outcome::Done { .. }) {
+        return Ok(());
+    }
+    let nowhere = "There's nowhere to keep a copy of the current library.";
+    let fallback = ctx.fallback_dir.clone().ok_or(nowhere)?;
+    std::fs::create_dir_all(&fallback).map_err(|e| format!("{nowhere} {e}"))?;
+    let scratch = tempfile::tempdir().map_err(|e| format!("{nowhere} {e}"))?;
+    let mut s = (ctx.settings)();
+    s.location = Some(fallback);
+    s.encrypt = false;
+    let here = Context {
+        root: ctx.root.clone(),
+        library_id: ctx.library_id.clone(),
+        settings: Arc::new(move || s.clone()),
+        identity: ctx.identity.clone(),
+        status_dir: scratch.path().to_path_buf(),
+        fallback_dir: None,
+        on_run: Arc::new(|_| {}),
+        running: ctx.running.clone(),
+    };
+    let again = run_once(&here, Some(Kind::PreRestore));
+    if matches!(again, Outcome::Done { .. }) {
+        Ok(())
+    } else {
+        tracing::error!(?pre, ?again, "pre-restore backup failed");
+        Err("A copy of the current library couldn't be made, so nothing was restored.".into())
+    }
+}
+
 /// Runs a backup now, on the calling thread.
 pub fn run_once(ctx: &Context, force: Option<Kind>) -> Outcome {
     let settings = (ctx.settings)();
@@ -268,8 +319,12 @@ pub fn run_once(ctx: &Context, force: Option<Kind>) -> Outcome {
         tz: chrono::Local,
     };
     let outcome = run::run(&env, force);
+    let status_lock = run::status_lock(&ctx.status_dir, &ctx.library_id)
+        .ok()
+        .flatten();
     let mut local = LocalStatus::read(&ctx.status_dir, &ctx.library_id);
-    if !local.unchecked_encrypted.is_empty()
+    if status_lock.is_some()
+        && !local.unchecked_encrypted.is_empty()
         && let (Some(loc), Some(id)) = (settings.location.as_deref(), (ctx.identity)())
     {
         check_encrypted(
@@ -361,6 +416,68 @@ mod tests {
         };
         assert_eq!(overdue(&l, t("2026-11-30T11:00:00Z")), Overdue::None);
         assert_eq!(overdue(&l, t("2026-12-01T11:00:00Z")), Overdue::Amber);
+    }
+
+    #[test]
+    fn turning_encryption_back_on_keeps_the_existing_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Secrets::file(dir.path().join("secrets.age"));
+        s.unlock("correct horse").unwrap();
+        let (first, key) = encryption_identity(&s).unwrap();
+        let (again, same) = encryption_identity(&s).unwrap();
+        assert_eq!(first, again);
+        assert_eq!(key.expose_str(), same.expose_str());
+        assert!(first.starts_with("age1"));
+    }
+
+    fn context(lib: &Path, location: &Path, status: &Path, fallback: &Path) -> Context {
+        let s = BackupSettings {
+            location: Some(location.to_path_buf()),
+            daily_at: "03:00".into(),
+            ..Default::default()
+        };
+        Context {
+            root: lib.to_path_buf(),
+            library_id: "L".into(),
+            settings: Arc::new(move || s.clone()),
+            identity: Arc::new(|| None),
+            status_dir: status.to_path_buf(),
+            fallback_dir: Some(fallback.to_path_buf()),
+            on_run: Arc::new(|_| {}),
+            running: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    #[test]
+    fn a_pre_restore_copy_kept_here_doesnt_count_as_a_backup_at_the_drive() {
+        let lib = snapshot::tests::library();
+        let drive = tempfile::tempdir().unwrap();
+        let status = tempfile::tempdir().unwrap();
+        let fallback = tempfile::tempdir().unwrap();
+        let ctx = context(lib.path(), drive.path(), status.path(), fallback.path());
+        assert!(matches!(
+            run_once(&ctx, Some(Kind::Hourly)),
+            Outcome::Done { .. }
+        ));
+        let before = LocalStatus::read(status.path(), "L");
+        // The drive is unplugged: its folder is an empty mount point.
+        std::fs::remove_dir_all(snapshot::base_dir(drive.path(), "L")).unwrap();
+        pre_restore(&ctx).unwrap();
+        let kept = snapshot::list(&snapshot::base_dir(fallback.path(), "L"));
+        assert!(
+            kept.iter().any(|(_, n)| n.kind == Kind::PreRestore),
+            "{kept:?}"
+        );
+        let after = LocalStatus::read(status.path(), "L");
+        assert_eq!(after.success_location, before.success_location);
+        assert_eq!(after.last_success, before.last_success);
+        assert!(after.unavailable_since.is_some());
+        // So the next run still treats the empty mount point as the wrong drive.
+        assert!(matches!(
+            run_once(&ctx, Some(Kind::Hourly)),
+            Outcome::Unavailable { .. }
+        ));
+        assert!(!snapshot::base_dir(drive.path(), "L").exists());
     }
 
     #[test]
