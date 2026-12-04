@@ -44,6 +44,7 @@ export const SHORTCUTS: { group: string; items: [string, string][] }[] = [
       ["Zoom in / out / reset", "Ctrl+= / Ctrl+- / Ctrl+0"],
       ["Show or hide Projects / Goals", "Ctrl+\\ / Ctrl+Shift+\\"],
       ["This list", "Ctrl+/"],
+      ["Quit", "Ctrl+Q"],
     ],
   },
 ];

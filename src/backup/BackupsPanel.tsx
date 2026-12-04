@@ -5,6 +5,7 @@ import { ConfirmDialog, Modal } from "../app/Dialogs";
 import { useWorkspaceApi } from "../app/workspace";
 import { ipc, toAppError, type BackupOutcome } from "../lib/ipc";
 import { useSettings, useSettingsApi } from "../settings/context";
+import { locationVerdict } from "./location";
 import { RestoreDialog } from "./RestoreDialog";
 import { formatBytes, relative } from "./status";
 import { useBackupStatus } from "./useBackupStatus";
@@ -67,29 +68,39 @@ export function BackupsPanel() {
     }
   };
 
-  const setLocation = (path: string) =>
+  // What happened to a chosen folder gets its own dialog: in the panel's
+  // text it was easy to miss.
+  const [folderNotice, setFolderNotice] = useState<string | null>(null);
+  const runFolder = (f: () => Promise<string | void>) =>
     run(async () => {
-      const s = await ipc.backupSetLocation(path);
-      settingsApi.getState().replace(s);
-      setSameDisk(null);
-      return "Backups will go to this folder.";
+      try {
+        const m = await f();
+        if (m) setFolderNotice(m);
+      } catch (e) {
+        setFolderNotice(toAppError(e).message);
+      }
     });
 
+  const applyLocation = async (path: string) => {
+    const s = await ipc.backupSetLocation(path);
+    settingsApi.getState().replace(s);
+    setSameDisk(null);
+    return "Backups will go to this folder.";
+  };
+
+  const setLocation = (path: string) => runFolder(() => applyLocation(path));
+
   const chooseLocation = () =>
-    run(async () => {
+    runFolder(async () => {
       const picked = await open({ directory: true, multiple: false });
       if (typeof picked !== "string") return;
-      const check = await ipc.backupCheckLocation(picked);
-      if (check.result === "inside-library")
-        return "Choose a folder outside the library.";
-      if (check.result === "not-writable")
-        return "That folder can't be written to.";
-      if (check.result === "not-folder") return "That folder doesn't exist.";
-      if (check.same_disk) {
+      const verdict = locationVerdict(await ipc.backupCheckLocation(picked));
+      if (verdict.kind === "refused") return verdict.message;
+      if (verdict.kind === "confirm") {
         setSameDisk(picked);
         return;
       }
-      await setLocation(picked);
+      return applyLocation(picked);
     });
 
   const enableEncryption = () =>
@@ -189,8 +200,7 @@ export function BackupsPanel() {
           </dl>
           {status.hardlinks === false && !backup.encrypt && (
             <p className="muted">
-              This drive can't hold hard links (FAT and exFAT can't), so every
-              backup is a full copy and uses more space.
+              On this drive, every backup is a full copy and uses more space.
             </p>
           )}
           {status.problems.map((p) => (
@@ -310,6 +320,21 @@ export function BackupsPanel() {
         </button>
       </div>
 
+      {folderNotice && (
+        <Modal
+          title="Backup folder"
+          onClose={() => setFolderNotice(null)}
+          className="small"
+          closeButton={false}
+        >
+          <p role="status">{folderNotice}</p>
+          <div className="row">
+            <button className="primary" onClick={() => setFolderNotice(null)}>
+              OK
+            </button>
+          </div>
+        </Modal>
+      )}
       {sameDisk && (
         <ConfirmDialog
           title="Same disk as the library"

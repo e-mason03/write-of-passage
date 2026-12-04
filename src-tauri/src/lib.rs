@@ -10,6 +10,7 @@ pub mod secrets;
 pub mod settings;
 pub mod storage;
 pub mod unsaved;
+pub mod webkit;
 
 use commands::AppState;
 use settings::SettingsStore;
@@ -24,6 +25,9 @@ pub fn run() {
         }
     });
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting");
+    if webkit::applied() {
+        tracing::info!("NVIDIA driver found; WebKit's DMA-BUF renderer is off");
+    }
 
     let settings_path = settings::default_path().expect("no config directory (is HOME set?)");
     let (store, warnings) =

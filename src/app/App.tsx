@@ -15,6 +15,7 @@ import { startThemeController } from "../theme/controller";
 import type { Variant } from "../theme/tokens";
 import { tauriWindowTheme } from "../theme/windowTheme";
 import { LibraryPicker } from "./LibraryPicker";
+import { isQuitKey } from "./quit";
 import { Shell } from "./Shell";
 
 let forwarding = false;
@@ -45,6 +46,18 @@ export function App() {
     getCurrentWindow()
       .maximize()
       .catch(() => {});
+  }, []);
+
+  // Ctrl+Q closes the window the same way its close button does, so the
+  // editor still saves first.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isQuitKey(e)) return;
+      e.preventDefault();
+      void getCurrentWindow().close();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
   }, []);
 
   useEffect(() => {
