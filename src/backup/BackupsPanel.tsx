@@ -265,7 +265,7 @@ export function BackupsPanel() {
                 })
               }
             />{" "}
-            Also back up while the app is closed (systemd timer)
+            Also back up while the app is closed
           </label>
           {timerReason && <p className="muted">{timerReason}</p>}
 
