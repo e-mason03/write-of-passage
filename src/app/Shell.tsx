@@ -17,6 +17,7 @@ import { createActions } from "../library/actions";
 import { defaultFolder, findNode, folderCount } from "../library/tree";
 import type { FolderCount } from "../lib/ipc";
 import { BackupBadge } from "../backup/BackupBadge";
+import { GoalReached } from "../goals/GoalReached";
 import { GoalsPanel } from "../goals/GoalsPanel";
 import { formatCount } from "../goals/model";
 import { HistoryPanel } from "../panels/history/HistoryPanel";
@@ -463,6 +464,7 @@ function ShellInner({
           {notice.text}
         </div>
       )}
+      <GoalReached />
       {quickOpen && <QuickOpen />}
       {shortcutsOpen && (
         <ShortcutsDialog

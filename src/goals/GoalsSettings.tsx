@@ -39,7 +39,7 @@ export function GoalsSettings() {
   }, [reload]);
 
   const check = (
-    key: "count_external_edits" | "count_drafts",
+    key: "count_external_edits" | "count_drafts" | "show_streaks" | "celebrate",
     label: string,
   ) => (
     <label className="check">
@@ -88,12 +88,19 @@ export function GoalsSettings() {
         "Count edits made in other apps while the library is open",
       )}
       {check("count_drafts", "Count publishing as a draft as a publication")}
+
+      <h3>Streaks</h3>
+      {check(
+        "show_streaks",
+        "Show streaks: days in a row of writing, and periods in a row each goal was met",
+      )}
       <label>
         Words for a day to count toward the writing streak{" "}
         <input
           type="number"
           min={1}
           max={100000}
+          disabled={!goals.show_streaks}
           value={goals.daily_streak_threshold}
           onChange={(e) => {
             const v = Number(e.target.value);
@@ -102,6 +109,9 @@ export function GoalsSettings() {
           }}
         />
       </label>
+
+      <h3>Goal reached</h3>
+      {check("celebrate", "Show a message when I reach a goal")}
 
       <h3>Reminder</h3>
       <label className="check">

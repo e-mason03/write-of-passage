@@ -271,3 +271,44 @@ export function throttle(
     );
   };
 }
+
+/** The words of an adjustment: a positive whole number, negated to take away. */
+export function wordDelta(text: string, remove: boolean): number | null {
+  const t = text.trim();
+  if (!/^\d+$/.test(t)) return null;
+  const n = Number(t);
+  if (n === 0) return null;
+  return remove ? -n : n;
+}
+
+const reachedKey = (s: GoalStatus) => `${s.goal.id}@${s.period.start}`;
+
+/**
+ * Goals short of their target in `prev` and met in `next`, in the same
+ * period. `seen` keeps each goal to one pop-up a period.
+ */
+export function newlyMet(
+  prev: GoalStatus[] | null,
+  next: GoalStatus[],
+  seen: Set<string>,
+): GoalStatus[] {
+  if (!prev) return [];
+  const short = new Set(prev.filter((s) => !s.met).map(reachedKey));
+  const reached = next.filter(
+    (s) =>
+      s.met &&
+      !s.goal.archived &&
+      short.has(reachedKey(s)) &&
+      !seen.has(reachedKey(s)),
+  );
+  for (const s of reached) seen.add(reachedKey(s));
+  return reached;
+}
+
+/** "Words · this week · Essays: 2,000 / 2,000". */
+export function reachedText(
+  s: GoalStatus,
+  projectNames: Record<string, string>,
+): string {
+  return `${cardTitle(s.goal, projectNames)}: ${amountText(s)}`;
+}

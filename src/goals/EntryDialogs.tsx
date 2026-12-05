@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from "react";
 import { Modal } from "../app/Dialogs";
 import { ipc, toAppError, UNSORTED_ID } from "../lib/ipc";
-import { localDate } from "./model";
+import { localDate, wordDelta } from "./model";
 import type { ProjectOption } from "./useGoals";
 
 function ProjectPicker({
@@ -83,45 +83,51 @@ function EntryForm({
 export function AdjustWordsDialog({
   projects,
   onClose,
-  initial,
 }: {
   projects: ProjectOption[];
   onClose: () => void;
-  initial?: { delta: number; projectId: string; note: string };
 }) {
-  const [delta, setDelta] = useState(String(initial?.delta ?? ""));
-  const [projectId, setProjectId] = useState(
-    initial?.projectId ?? projects[0]?.id ?? UNSORTED_ID,
-  );
-  const [note, setNote] = useState(initial?.note ?? "");
+  const [words, setWords] = useState("");
+  const [remove, setRemove] = useState(false);
+  const [projectId, setProjectId] = useState(projects[0]?.id ?? UNSORTED_ID);
+  const [note, setNote] = useState("");
   return (
     <EntryForm
       title="Adjust words"
       submit="Add entry"
       onClose={onClose}
       onSave={async () => {
-        const n = Number(delta);
-        if (!Number.isInteger(n) || n === 0)
+        const n = wordDelta(words, remove);
+        if (n === null)
           throw {
             code: "goal-invalid",
-            message: "Enter a whole number of words, like 300 or −200.",
+            message: "Enter a whole number of words, like 300.",
           };
         await ipc.goalsAdjustWords(n, projectId, note);
       }}
     >
       <p className="muted">
-        Add words written elsewhere, or take some away (a negative number), for
-        example after pasting in notes.
+        Add words written elsewhere, or take some away, for example after
+        pasting in notes.
       </p>
       <label>
-        Words (+ or −)
+        Words
         <input
           type="number"
+          min={1}
           step={1}
-          value={delta}
-          onChange={(e) => setDelta(e.target.value)}
-          aria-label="Words to add or take away"
+          inputMode="numeric"
+          value={words}
+          onChange={(e) => setWords(e.target.value)}
         />
+      </label>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={remove}
+          onChange={(e) => setRemove(e.target.checked)}
+        />{" "}
+        Take these words away
       </label>
       <ProjectPicker
         projects={projects}

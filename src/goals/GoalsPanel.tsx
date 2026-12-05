@@ -32,6 +32,7 @@ export function GoalsPanel() {
   const { status, error, refresh } = useGoals();
   const { projects, names } = useProjects();
   const countMode = useSettings((s) => s.settings.goals.default_count_mode);
+  const showStreaks = useSettings((s) => s.settings.goals.show_streaks);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [menu, setMenu] = useState<{
     x: number;
@@ -97,20 +98,26 @@ export function GoalsPanel() {
 
   return (
     <div className="goals">
-      <p className="writing-streak" aria-label="Writing streak">
-        {status.writing_streak > 0 ? (
-          <>
-            <span aria-hidden="true">🔥</span> {status.writing_streak}-day
-            writing streak
-          </>
-        ) : (
-          <span className="muted">Write today to start a streak.</span>
-        )}
-      </p>
+      {showStreaks && (
+        <p className="writing-streak" aria-label="Writing streak">
+          {status.writing_streak > 0 ? (
+            <>
+              <span aria-hidden="true">🔥</span> {status.writing_streak}-day
+              writing streak
+            </>
+          ) : (
+            <span className="muted">Write today to start a streak.</span>
+          )}
+        </p>
+      )}
 
       {active.length === 0 && (
         <div className="goals-empty">
-          <p>Set a weekly word goal to start a streak.</p>
+          <p>
+            {showStreaks
+              ? "Set a weekly word goal to start a streak."
+              : "Set a weekly word goal to get started."}
+          </p>
           <div className="row">
             {PRESETS.map((n) => (
               <button
@@ -141,6 +148,7 @@ export function GoalsPanel() {
             key={g.goal.id}
             status={g}
             names={names}
+            showStreak={showStreaks}
             expanded={expanded === g.goal.id}
             onToggle={() =>
               setExpanded(expanded === g.goal.id ? null : g.goal.id)
@@ -230,19 +238,21 @@ function Dialogs({
 function GoalCard({
   status: s,
   names,
+  showStreak,
   expanded,
   onToggle,
   onMenu,
 }: {
   status: GoalStatus;
   names: Record<string, string>;
+  showStreak: boolean;
   expanded: boolean;
   onToggle: () => void;
   onMenu: (e: React.MouseEvent | React.KeyboardEvent) => void;
 }) {
   const title = cardTitle(s.goal, names);
   const perDay = perDayText(s);
-  const streak = streakText(s.streak, s.goal.period);
+  const streak = showStreak ? streakText(s.streak, s.goal.period) : null;
   const meta = [s.met ? "Done" : PACE_LABEL[s.pace], perDay, streak].filter(
     Boolean,
   );

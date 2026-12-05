@@ -24,6 +24,18 @@ async function showGoals() {
   await $("aside[aria-label='Goals']").waitForDisplayed();
 }
 
+async function adjust(words: number, remove: boolean) {
+  await $("button=Add entry ▾").click();
+  await $("li[role='menuitem']=Adjust words…").click();
+  const dialog = $("div[role='dialog'][aria-label='Adjust words']");
+  await dialog.waitForDisplayed();
+  await dialog.$("input[type='number']").setValue(String(words));
+  if (remove) await dialog.$("label=Take these words away").click();
+  await dialog.$(`label=${project}`).click();
+  await dialog.$("button=Add entry").click();
+  await dialog.waitForExist({ reverse: true });
+}
+
 const amount = () =>
   $(`${card} .amount`)
     .getText()
@@ -112,14 +124,7 @@ describe("Phase 4: goals", () => {
   });
 
   it("records and revokes a manual word adjustment", async () => {
-    await $("button=Add entry ▾").click();
-    await $("li[role='menuitem']=Adjust words…").click();
-    const dialog = $("div[role='dialog'][aria-label='Adjust words']");
-    await dialog.waitForDisplayed();
-    await $("input[aria-label='Words to add or take away']").setValue("-20");
-    await dialog.$(`label=${project}`).click();
-    await dialog.$("button=Add entry").click();
-    await dialog.waitForExist({ reverse: true });
+    await adjust(20, true);
     await browser.waitUntil(async () => (await amount()) === "30 / 100");
 
     await $("button=Settings").click();
@@ -133,5 +138,48 @@ describe("Phase 4: goals", () => {
       .click();
     await browser.waitUntil(async () => (await amount()) === "50 / 100");
     await browser.keys("Escape");
+  });
+
+  it("pops up when a goal is reached, and can be turned off there", async () => {
+    const popup = $("div.goal-reached[role='dialog']");
+    await adjust(50, false);
+    await browser.waitUntil(async () => (await amount()) === "100 / 100");
+    await popup.waitForDisplayed();
+    await expect(popup).toHaveText(
+      expect.stringContaining(`Words · this week · ${project}: 100 / 100`),
+    );
+    // It doesn't take focus from the document.
+    expect(
+      await browser.execute(
+        () => !!document.activeElement?.closest(".goal-reached"),
+      ),
+    ).toBe(false);
+    await popup.$("label=Show this when I reach a goal").click();
+    await popup.$("button=Close").click();
+    await popup.waitForExist({ reverse: true });
+
+    await $("button=Settings").click();
+    await $("button[role='tab']=Goals").click();
+    const box = $("label=Show a message when I reach a goal").$("input");
+    await expect(box).not.toBeSelected();
+    await box.click();
+    await expect(box).toBeSelected();
+    await browser.keys("Escape");
+  });
+
+  it("hides streaks when they're turned off", async () => {
+    const streak = $("p[aria-label='Writing streak']");
+    await streak.waitForDisplayed();
+    await expect($(`${card} .pace`)).toHaveText(
+      expect.stringContaining("×1 wk"),
+    );
+    await $("button=Settings").click();
+    await $("button[role='tab']=Goals").click();
+    await $("label*=Show streaks").$("input").click();
+    await browser.keys("Escape");
+    await streak.waitForExist({ reverse: true });
+    await expect($(`${card} .pace`)).not.toHaveText(
+      expect.stringContaining("×"),
+    );
   });
 });

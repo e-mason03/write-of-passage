@@ -44,5 +44,7 @@ export const testSettings: Settings = {
     count_drafts: false,
     reminder: { enabled: false, time: "20:00" },
     daily_streak_threshold: 1,
+    show_streaks: true,
+    celebrate: true,
   },
 };

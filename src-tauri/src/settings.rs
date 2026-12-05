@@ -306,6 +306,10 @@ pub struct GoalSettings {
     pub reminder: ReminderSettings,
     /// Words added in a day for it to count toward the writing streak.
     pub daily_streak_threshold: u32,
+    /// Show the writing streak and each goal's streak.
+    pub show_streaks: bool,
+    /// Pop up a message when a goal is reached.
+    pub celebrate: bool,
 }
 
 impl Default for GoalSettings {
@@ -317,6 +321,8 @@ impl Default for GoalSettings {
             count_drafts: false,
             reminder: ReminderSettings::default(),
             daily_streak_threshold: 1,
+            show_streaks: true,
+            celebrate: true,
         }
     }
 }
@@ -961,6 +967,20 @@ mod tests {
                 keys: vec!["goals.week_start".into(), "goals.reminder.time".into()]
             }]
         );
+    }
+
+    #[test]
+    fn streaks_and_goal_popup_default_on_and_can_be_turned_off() {
+        let (_dir, path) = setup();
+        write(&path, r#"{ "goals": { "week_start": "sunday" } }"#);
+        let (mut store, warnings) = SettingsStore::load_or_init(path).unwrap();
+        assert!(warnings.is_empty());
+        assert!(store.get().goals.show_streaks && store.get().goals.celebrate);
+        let s = store
+            .update(json!({ "goals": { "show_streaks": false, "celebrate": false } }))
+            .unwrap();
+        assert!(!s.goals.show_streaks && !s.goals.celebrate);
+        assert_eq!(s.goals.week_start, "sunday");
     }
 
     #[test]

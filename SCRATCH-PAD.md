@@ -162,6 +162,10 @@ A running log of important project discoveries, improvements, and ideas.
   - A log shorter than its cursor (restored from a backup) or a log that's gone means a full replay. Logs are append-only, so a restored log is always a prefix of the current one, and the length check catches it.
   - The library lock (`.wop/app.lock`, Phase 4 §7) waits up to 3 seconds, because a copy that's closing (or the e2e runner's previous session) can still hold it for a moment. Reopening the library already open keeps the lock.
   - The goal's Pages target accepts tenths; Words and Publications whole numbers.
+- **Phase 4 changes from manual QA (not in the spec):**
+  - "Adjust words" takes a positive number and a "Take these words away" checkbox, instead of a signed number.
+  - `goals.show_streaks` (default on) hides the writing streak and each goal's "×n" streak. Streaks are still worked out; only the display changes, and the daily threshold is greyed out while they're off.
+  - `goals.celebrate` (default on) shows a "Goal reached" message in the middle of the window when a goal goes from short to met within the same period. It can be turned off in Settings → Goals or from the message itself. It doesn't fire on launch, for a goal created already met, or twice for one goal in a period, even if deletions take the goal back below its target. It leaves focus in the document, so typing carries on, and closes after 10 s unless hovered or focused. It's in the Shell, not the panel, so it shows with the Goals panel hidden.
 
 - **`tauri-plugin-single-instance` hands a second launch to the running app,** so `--backup-now` must be handled before the plugin is set up ([Phase 3 §6](docs/specs/phase-3-backups.md)).
 
@@ -214,6 +218,7 @@ None of these block Phase 0. Each one needs checking against current documentati
 - The manual checklist (`docs/qa/phase-4.md`) hasn't been run.
 - Whether clicking the reminder notification focuses the app (§6). `tauri-plugin-notification` has no click callback on Linux; GNOME and KDE may raise the app from the notification's desktop entry, which depends on the Phase 7 desktop file name. Check on both desktops.
 - `tauri-plugin-single-instance` (§7) isn't added yet. The library lock already refuses a second copy; the plugin would focus the running window instead. It talks over the session bus, so a development or e2e launch could be handed to a copy of the app the developer has open. Worth adding with the Phase 7 packaging work.
+- Flaky e2e tests, also on the Phase 4 commits before the QA changes: `editor.e2e.ts` sometimes doesn't apply Ctrl+] (text size) to a selection made with `setTextSelection`, which also fails its relaunch test; the restore-then-undo step in `backups.e2e.ts` and the keystroke latency budget in `performance.e2e.ts` each failed once in five runs. All three passed on other runs. The cause isn't known yet.
 
 **Phase 5**
 - The value Ghost's Admin API expects in the `Accept-Version` header.

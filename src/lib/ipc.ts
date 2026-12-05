@@ -108,6 +108,9 @@ export interface GoalSettings {
   /** `time` is local, HH:MM. */
   reminder: { enabled: boolean; time: string };
   daily_streak_threshold: number;
+  show_streaks: boolean;
+  /** Pop up a message when a goal is reached. */
+  celebrate: boolean;
 }
 
 export interface Settings {

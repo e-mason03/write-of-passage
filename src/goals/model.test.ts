@@ -10,7 +10,10 @@ import {
   perDayText,
   periodStart,
   periodRange,
+  reachedText,
+  newlyMet,
   streakText,
+  wordDelta,
   throttle,
 } from "./model";
 
@@ -125,6 +128,61 @@ describe("goal cards", () => {
     );
     expect(periodRange({ start: "2026-11-30", end: "2026-12-06" })).toBe(
       "30 Nov – 6 Dec",
+    );
+  });
+});
+
+describe("manual word entries", () => {
+  it("takes a whole number of words, away when asked", () => {
+    expect(wordDelta("300", false)).toBe(300);
+    expect(wordDelta(" 200 ", true)).toBe(-200);
+  });
+
+  it("refuses nothing, zero, fractions and signs", () => {
+    for (const t of ["", "0", "2.5", "-20", "+20", "abc"])
+      expect(wordDelta(t, false), t).toBeNull();
+  });
+});
+
+describe("goal reached", () => {
+  const met = (patch: Partial<GoalStatus> = {}) =>
+    status({ progress: 2000, remaining: 0, met: true, ...patch });
+
+  it("finds goals that were short and are now met", () => {
+    const seen = new Set<string>();
+    expect(newlyMet([status()], [met()], seen)).toEqual([met()]);
+  });
+
+  it("says nothing on the first load or for goals met before", () => {
+    expect(newlyMet(null, [met()], new Set())).toEqual([]);
+    expect(newlyMet([met()], [met()], new Set())).toEqual([]);
+  });
+
+  it("says nothing for a new goal, an archived one or a new period", () => {
+    const archived = { ...goal, archived: "2026-11-24T00:00:00Z" };
+    const nextWeek = { start: "2026-11-30", end: "2026-12-06" };
+    expect(newlyMet([], [met()], new Set())).toEqual([]);
+    expect(
+      newlyMet(
+        [status({ goal: archived })],
+        [met({ goal: archived })],
+        new Set(),
+      ),
+    ).toEqual([]);
+    expect(
+      newlyMet([status()], [met({ period: nextWeek })], new Set()),
+    ).toEqual([]);
+  });
+
+  it("only once a period, even if the goal dips below and back", () => {
+    const seen = new Set<string>();
+    expect(newlyMet([status()], [met()], seen)).toHaveLength(1);
+    expect(newlyMet([status()], [met()], seen)).toEqual([]);
+  });
+
+  it("names the goal and its amount", () => {
+    expect(reachedText(met(), names)).toBe(
+      "Words · this week · Essays: 2,000 / 2,000",
     );
   });
 });
