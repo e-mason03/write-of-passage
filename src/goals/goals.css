@@ -225,3 +225,12 @@
   align-items: center;
   gap: 12px;
 }
+
+.time-picker {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  padding: 0;
+  margin: 6px 0;
+}

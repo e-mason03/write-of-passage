@@ -14,6 +14,8 @@ import {
   newlyMet,
   streakText,
   wordDelta,
+  fromClock,
+  toClock,
   throttle,
 } from "./model";
 
@@ -184,6 +186,33 @@ describe("goal reached", () => {
     expect(reachedText(met(), names)).toBe(
       "Words · this week · Essays: 2,000 / 2,000",
     );
+  });
+});
+
+describe("reminder time", () => {
+  it("splits a 24-hour time into hour, minute and AM or PM", () => {
+    expect(toClock("20:00")).toEqual({ hour: 8, minute: 0, pm: true });
+    expect(toClock("00:05")).toEqual({ hour: 12, minute: 5, pm: false });
+    expect(toClock("12:30")).toEqual({ hour: 12, minute: 30, pm: true });
+    expect(toClock("09:59")).toEqual({ hour: 9, minute: 59, pm: false });
+  });
+
+  it("joins them back into a 24-hour time", () => {
+    expect(fromClock({ hour: 8, minute: 0, pm: true })).toBe("20:00");
+    expect(fromClock({ hour: 12, minute: 5, pm: false })).toBe("00:05");
+    expect(fromClock({ hour: 12, minute: 30, pm: true })).toBe("12:30");
+    expect(fromClock({ hour: 9, minute: 7, pm: false })).toBe("09:07");
+  });
+
+  it("round-trips every minute of the day", () => {
+    for (let m = 0; m < 24 * 60; m++) {
+      const t = `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+      expect(fromClock(toClock(t))).toBe(t);
+    }
+  });
+
+  it("falls back to 8 PM for a time it can't read", () => {
+    expect(toClock("8pm")).toEqual({ hour: 8, minute: 0, pm: true });
   });
 });
 

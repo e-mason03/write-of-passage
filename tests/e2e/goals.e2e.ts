@@ -182,4 +182,27 @@ describe("Phase 4: goals", () => {
       expect.stringContaining("×"),
     );
   });
+
+  it("sets the reminder time by hour, minute and AM or PM", async () => {
+    const open = async () => {
+      await $("button=Settings").click();
+      await $("button[role='tab']=Goals").click();
+    };
+    const picker = () => $("fieldset.time-picker");
+    await open();
+    await $("label*=Remind me at the end of the day").$("input").click();
+    await expect(picker().$("select[aria-label='Hour']")).toHaveValue("8");
+    await picker().$("select[aria-label='Hour']").selectByVisibleText("9");
+    await picker().$("select[aria-label='Minute']").selectByVisibleText("05");
+    await picker().$("select[aria-label='AM or PM']").selectByVisibleText("AM");
+    if (process.env.WOP_E2E_SHOTS)
+      await picker().saveScreenshot(process.env.WOP_E2E_SHOTS);
+    await browser.keys("Escape");
+    await open();
+    await expect(picker().$("select[aria-label='Hour']")).toHaveValue("9");
+    await expect(picker().$("select[aria-label='Minute']")).toHaveValue("5");
+    await expect(picker().$("select[aria-label='AM or PM']")).toHaveValue("am");
+    await $("label*=Remind me at the end of the day").$("input").click();
+    await browser.keys("Escape");
+  });
 });

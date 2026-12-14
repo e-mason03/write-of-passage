@@ -4,7 +4,7 @@ import { ConfirmDialog } from "../app/Dialogs";
 import { onEvent } from "../lib/events";
 import { ipc, toAppError, type GoalEntry, type Weekday } from "../lib/ipc";
 import { useSettings } from "../settings/context";
-import { formatCount } from "./model";
+import { formatCount, fromClock, toClock } from "./model";
 import { useProjects } from "./useGoals";
 import "./goals.css";
 
@@ -17,6 +17,64 @@ const DAYS: Weekday[] = [
   "saturday",
   "sunday",
 ];
+
+const HOURS = Array.from({ length: 12 }, (_, i) => i + 1);
+const MINUTES = Array.from({ length: 60 }, (_, i) => i);
+
+/** Hour, minute and AM/PM; the setting stays 24-hour "HH:MM". */
+function TimePicker({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: string;
+  disabled: boolean;
+  onChange: (time: string) => void;
+}) {
+  const t = toClock(value);
+  return (
+    <fieldset className="time-picker" disabled={disabled}>
+      <legend>Reminder time</legend>
+      <select
+        aria-label="Hour"
+        value={t.hour}
+        onChange={(e) =>
+          onChange(fromClock({ ...t, hour: Number(e.target.value) }))
+        }
+      >
+        {HOURS.map((h) => (
+          <option key={h} value={h}>
+            {h}
+          </option>
+        ))}
+      </select>
+      <span aria-hidden="true">:</span>
+      <select
+        aria-label="Minute"
+        value={t.minute}
+        onChange={(e) =>
+          onChange(fromClock({ ...t, minute: Number(e.target.value) }))
+        }
+      >
+        {MINUTES.map((m) => (
+          <option key={m} value={m}>
+            {String(m).padStart(2, "0")}
+          </option>
+        ))}
+      </select>
+      <select
+        aria-label="AM or PM"
+        value={t.pm ? "pm" : "am"}
+        onChange={(e) =>
+          onChange(fromClock({ ...t, pm: e.target.value === "pm" }))
+        }
+      >
+        <option value="am">AM</option>
+        <option value="pm">PM</option>
+      </select>
+    </fieldset>
+  );
+}
 
 export function GoalsSettings() {
   const goals = useSettings((s) => s.settings.goals);
@@ -125,18 +183,11 @@ export function GoalsSettings() {
         Remind me at the end of the day if I haven't written or I'm behind on a
         weekly goal
       </label>
-      <label>
-        At{" "}
-        <input
-          type="time"
-          value={goals.reminder.time}
-          disabled={!goals.reminder.enabled}
-          onChange={(e) =>
-            e.target.value &&
-            void update({ goals: { reminder: { time: e.target.value } } })
-          }
-        />
-      </label>
+      <TimePicker
+        value={goals.reminder.time}
+        disabled={!goals.reminder.enabled}
+        onChange={(time) => void update({ goals: { reminder: { time } } })}
+      />
       <p className="muted">
         Reminders only appear while Write of Passage is open.
       </p>

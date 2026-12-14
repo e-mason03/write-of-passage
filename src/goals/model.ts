@@ -312,3 +312,25 @@ export function reachedText(
 ): string {
   return `${cardTitle(s.goal, projectNames)}: ${amountText(s)}`;
 }
+
+/** A time of day as the reminder picker shows it. */
+export interface TimeOfDay {
+  /** 1 to 12. */
+  hour: number;
+  minute: number;
+  pm: boolean;
+}
+
+/** "20:00" → 8:00 PM; an unreadable time reads as the default, 8 PM. */
+export function toClock(time: string): TimeOfDay {
+  const m = /^(\d{2}):(\d{2})$/.exec(time);
+  const h = m ? Number(m[1]) : 20;
+  const minute = m ? Number(m[2]) : 0;
+  return { hour: h % 12 === 0 ? 12 : h % 12, minute, pm: h >= 12 };
+}
+
+/** 8:00 PM → "20:00". */
+export function fromClock({ hour, minute, pm }: TimeOfDay): string {
+  const h = (hour % 12) + (pm ? 12 : 0);
+  return `${String(h).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
