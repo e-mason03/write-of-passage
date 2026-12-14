@@ -23,13 +23,35 @@ impl Stamp {
         Stamp {
             ts: local.with_timezone(&Utc),
             date: local.date_naive(),
-            tz: iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".into()),
+            tz: zone_name(
+                std::env::var("TZ").ok().as_deref(),
+                iana_time_zone::get_timezone().ok(),
+            ),
         }
     }
 
     pub fn ts_string(&self) -> String {
         self.ts.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
     }
+}
+
+/// The zone's name for the log. `TZ` wins when it names a zone, as it does
+/// for the date; `iana_time_zone` only reads the system's zone.
+fn zone_name(tz_env: Option<&str>, system: Option<String>) -> String {
+    let named = tz_env.and_then(|v| {
+        let v = v.strip_prefix(':').unwrap_or(v);
+        let v = v.rsplit_once("zoneinfo/").map_or(v, |(_, name)| name);
+        let part_ok = |p: &str| {
+            !p.is_empty()
+                && p != ".."
+                && p.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_-+".contains(c))
+        };
+        let parts: Vec<&str> = v.split('/').collect();
+        (v == "UTC" || (parts.len() >= 2 && parts.iter().all(|p| part_ok(p))))
+            .then(|| v.to_string())
+    });
+    named.or(system).unwrap_or_else(|| "UTC".into())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,6 +174,30 @@ mod tests {
     }
 
     const CHI: Tz = chrono_tz::America::Chicago;
+
+    #[test]
+    fn the_zone_label_follows_tz_when_it_names_a_zone() {
+        let sys = || Some("America/Chicago".to_string());
+        assert_eq!(
+            zone_name(Some("Pacific/Kiritimati"), sys()),
+            "Pacific/Kiritimati"
+        );
+        assert_eq!(zone_name(Some(":Europe/Berlin"), sys()), "Europe/Berlin");
+        assert_eq!(
+            zone_name(Some("/usr/share/zoneinfo/Asia/Tokyo"), sys()),
+            "Asia/Tokyo"
+        );
+        assert_eq!(zone_name(Some("UTC"), sys()), "UTC");
+        assert_eq!(
+            zone_name(Some("America/Argentina/Buenos_Aires"), sys()),
+            "America/Argentina/Buenos_Aires"
+        );
+        for odd in ["", "EST5EDT", "../etc/passwd", "Bad Zone/X"] {
+            assert_eq!(zone_name(Some(odd), sys()), "America/Chicago", "{odd}");
+        }
+        assert_eq!(zone_name(None, sys()), "America/Chicago");
+        assert_eq!(zone_name(None, None), "UTC");
+    }
 
     #[test]
     fn saves_within_a_minute_combine() {
