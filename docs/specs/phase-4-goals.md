@@ -46,6 +46,7 @@ Diffing word sequences, rather than subtracting totals, is what makes the **gros
 - Creating a document by **duplicating**, **importing** (Phase 7), **restoring as a new document or copy** (Phase 3 §2.4 and §5) or **restoring from Trash**.
 - **Replacing a whole project or the whole library** from a backup (Phase 3 §5).
 - **Opening** a file for the first time, including files created outside the app.
+- **Opening a library:** edits made while it was closed. Its first scan sets the baseline, even when the watcher runs that scan first. Outside edits count only while the library is open.
 - **Deleting** a document: no event. Its earlier writing still counts.
 
 ### 2.3 Event log (the source of truth)
@@ -103,7 +104,7 @@ CREATE TABLE log_cursor (device_id TEXT PRIMARY KEY, byte_offset INTEGER NOT NUL
 
 - New log lines are applied as they're appended. `log_cursor` tracks how far each device's log has been read.
 - An index rebuild (Phase 1 §7.5) replays all log files from the start. Five years of daily 2-hour sessions, with events combined per minute (§2.3), is about 250,000 lines, replayed in under 2 seconds.
-- A `manual_words` event with a negative delta is stored as `removed`, and a positive one as `added`.
+- A `manual_words` event with a negative delta is stored as `removed`, and a positive one as `added`. The exception is an uncounted paste (`"paste": true`, §7): its negative delta is stored as negative `added`, so it also comes off gross goals and the writing streak.
 
 ## 3. Goal model
 
@@ -229,7 +230,7 @@ For a goal with scope S and period P:
 |---|---|
 | Clock or time zone changes during a session | `date` is recomputed for each event at the moment it's recorded, and batching never crosses a midnight (§2.3) |
 | User sets the system clock back | Events keep their recorded dates. Periods are computed from today's local date, so "this week" follows the clock. |
-| A huge paste (e.g. 20,000 words) | It counts. If one save adds more than 5,000 words, a non-blocking toast offers "Don't count this paste" (a `manual_words` entry for the negative amount). |
+| A huge paste (e.g. 20,000 words) | It counts. If one save adds more than 5,000 words, a non-blocking toast offers "Don't count this paste": a `manual_words` entry for the negative amount, with `"paste": true`, dated the day of the paste. It takes the words off net and gross goals and the writing streak. |
 | A document moved between projects | Past words stay with the old project; new words go to the new one (§2.3) |
 | A project deleted, then restored from Trash | Same project id, so its history reappears |
 | Two app instances writing to the same library | Prevented: while a library is open, the app holds an exclusive `flock` on `.wop/app.lock`, and a second instance opening the same library is refused with a message. `tauri-plugin-single-instance` still focuses the running window when the app is launched again normally. Headless backups don't take this lock (Phase 3 §6). |
