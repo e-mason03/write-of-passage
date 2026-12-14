@@ -93,8 +93,10 @@ pub(super) struct State {
     /// Hashes of files the app wrote, by path, so the watcher doesn't report them.
     pub(super) own_writes: HashMap<String, String>,
     /// What the next scan's content changes count as; a restore in place sets
-    /// `Editor` for its rescan (Phase 4 §2.2).
-    pub(super) scan_source: Source,
+    /// `Editor` for its rescan (Phase 4 §2.2). `None` records nothing: a
+    /// library's first scan sets a baseline, so edits made while it was closed
+    /// aren't writing.
+    pub(super) scan_source: Option<Source>,
 }
 
 pub struct Library {
@@ -127,7 +129,7 @@ impl Library {
             state: Mutex::new(State {
                 index,
                 own_writes: HashMap::new(),
-                scan_source: Source::External,
+                scan_source: None,
             }),
             events,
             activity: Mutex::new(None),
@@ -200,16 +202,34 @@ impl Library {
     }
 
     pub(super) fn scan_into(&self, st: &mut State, reuse: bool) -> AppResult<Vec<LibraryEvent>> {
-        let before = st.index.nodes()?;
-        // Files the scan rewrote to add an id are indexed with their new hash, so
-        // the rescan their write triggers finds nothing new.
-        let result = scan::scan(&self.root, &before, reuse)?;
+        // Reset first, so a failed scan doesn't leave `Editor` for the next one.
+        let source = st.scan_source.replace(Source::External);
+        let scanned = (|| -> AppResult<_> {
+            let before = st.index.nodes()?;
+            fail::fail_point!("storage::scan", |_| Err(AppError::new(
+                ErrorCode::Internal,
+                "failpoint"
+            )));
+            // Files the scan rewrote to add an id are indexed with their new
+            // hash, so the rescan their write triggers finds nothing new.
+            let result = scan::scan(&self.root, &before, reuse)?;
+            Ok((before, result))
+        })();
+        let (before, result) = match scanned {
+            Ok(v) => v,
+            Err(e) => {
+                // A baseline waits for a scan that works.
+                if source.is_none() {
+                    st.scan_source = None;
+                }
+                return Err(e);
+            }
+        };
         let old: HashMap<&str, &NodeRow> = before.iter().map(|n| (n.id.as_str(), n)).collect();
         let new_ids: HashSet<&str> = result.rows.iter().map(|n| n.id.as_str()).collect();
         let texts: HashMap<&str, &DocText> =
             result.texts.iter().map(|t| (t.id.as_str(), t)).collect();
 
-        let source = std::mem::replace(&mut st.scan_source, Source::External);
         let mut events = Vec::new();
         let mut changed = Vec::new();
         for row in &result.rows {
@@ -228,7 +248,7 @@ impl Library {
                 st.own_writes.remove(&row.rel_path);
                 continue;
             }
-            if let Some(text) = texts.get(row.id.as_str()) {
+            if let (Some(text), Some(source)) = (texts.get(row.id.as_str()), source) {
                 let old_text = st.index.body(&row.id)?.unwrap_or_default();
                 self.activity(&Activity {
                     doc_id: &row.id,
@@ -906,6 +926,94 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert_eq!((got[0].2.as_str(), got[0].3.as_str()), ("One", "One two"));
         assert_eq!(got[0].4, Source::External);
+    }
+
+    #[test]
+    fn edits_made_while_the_library_was_closed_arent_writing() {
+        let f = fixture();
+        let id = "7c1e9a52-5a2f-4b8e-9c1d-3f0b2a4e6d81";
+        write(&f.root, "P/a.md", &format!("---\nid: {id}\n---\n\nOne\n"));
+        f.lib.refresh().unwrap();
+        drop(f.lib);
+        write(
+            &f.root,
+            "P/a.md",
+            &format!("---\nid: {id}\n---\n\nOne two\n"),
+        );
+        // Reopened: the first scan, whichever runs it, sets a baseline.
+        let lib = Library::open(&f.root, "device-1", Arc::new(|_| {})).unwrap();
+        let seen = watch_activity(&lib);
+        lib.refresh().unwrap();
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "{:?}",
+            seen.lock().unwrap()
+        );
+        // Later outside edits still count, from the new baseline.
+        write(
+            &f.root,
+            "P/a.md",
+            &format!("---\nid: {id}\n---\n\nOne two three\n"),
+        );
+        lib.refresh().unwrap();
+        let got = seen.lock().unwrap().clone();
+        assert_eq!(got.len(), 1);
+        assert_eq!(
+            (got[0].2.as_str(), got[0].3.as_str(), got[0].4),
+            ("One two", "One two three", Source::External)
+        );
+    }
+
+    #[cfg(feature = "failpoints")]
+    #[test]
+    fn a_failed_scan_doesnt_leave_the_next_one_counted_as_the_editor() {
+        let f = fixture();
+        let id = "7c1e9a52-5a2f-4b8e-9c1d-3f0b2a4e6d81";
+        write(&f.root, "P/a.md", &format!("---\nid: {id}\n---\n\nOne\n"));
+        f.lib.refresh().unwrap();
+        let seen = watch_activity(&f.lib);
+        // As a restore in place does for its rescan.
+        f.lib.lock().unwrap().scan_source = Some(Source::Editor);
+        let scenario = fail::FailScenario::setup();
+        fail::cfg("storage::scan", "return").unwrap();
+        assert!(f.lib.refresh().is_err());
+        scenario.teardown();
+        write(
+            &f.root,
+            "P/a.md",
+            &format!("---\nid: {id}\n---\n\nOne two\n"),
+        );
+        f.lib.refresh().unwrap();
+        let got = seen.lock().unwrap().clone();
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].4, Source::External);
+    }
+
+    #[cfg(feature = "failpoints")]
+    #[test]
+    fn a_failed_first_scan_still_leaves_a_baseline_to_set() {
+        let f = fixture();
+        let id = "7c1e9a52-5a2f-4b8e-9c1d-3f0b2a4e6d81";
+        write(&f.root, "P/a.md", &format!("---\nid: {id}\n---\n\nOne\n"));
+        f.lib.refresh().unwrap();
+        drop(f.lib);
+        write(
+            &f.root,
+            "P/a.md",
+            &format!("---\nid: {id}\n---\n\nOne two\n"),
+        );
+        let lib = Library::open(&f.root, "device-1", Arc::new(|_| {})).unwrap();
+        let seen = watch_activity(&lib);
+        let scenario = fail::FailScenario::setup();
+        fail::cfg("storage::scan", "return").unwrap();
+        assert!(lib.refresh().is_err());
+        scenario.teardown();
+        lib.refresh().unwrap();
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "{:?}",
+            seen.lock().unwrap()
+        );
     }
 
     #[test]

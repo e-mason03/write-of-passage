@@ -153,7 +153,7 @@ impl Library {
         self.history_take(&id, Reason::BeforeRestore, None, None, now)?;
         self.mutate(|lib, st| {
             let row = lib.live(st, &id)?;
-            st.scan_source = super::hooks::Source::Editor;
+            st.scan_source = Some(super::hooks::Source::Editor);
             safe_write(
                 &lib.root.join(&row.rel_path),
                 frontmatter::set_id(&md, &id).as_bytes(),

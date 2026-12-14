@@ -233,8 +233,9 @@ pub fn library_open(
     path: PathBuf,
 ) -> AppResult<LibraryInfo> {
     let info = library::open(&path)?;
-    remember(&state, &info)?;
+    // Only once it's open: a library open in another window is refused here.
     start_library(&app, &state, &path)?;
+    remember(&state, &info)?;
     Ok(info)
 }
 
@@ -245,8 +246,9 @@ pub fn library_create(
     path: PathBuf,
 ) -> AppResult<LibraryInfo> {
     let info = library::create(&path)?;
-    remember(&state, &info)?;
+    // Only once it's open: a library open in another window is refused here.
     start_library(&app, &state, &path)?;
+    remember(&state, &info)?;
     Ok(info)
 }
 
