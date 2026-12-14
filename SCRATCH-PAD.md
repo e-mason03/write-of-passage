@@ -215,8 +215,8 @@ None of these block Phase 0. Each one needs checking against current documentati
 - The keyring, FAT hard-link and `systemd-analyze` tests only run fully in CI (the keyring one is `#[ignore]` locally, so it never touches a real keyring). The new CI step that runs them hasn't run yet.
 
 **Phase 4**
-- The manual checklist (`docs/qa/phase-4.md`) hasn't been run.
-- Whether clicking the reminder notification focuses the app (§6). `tauri-plugin-notification` has no click callback on Linux; GNOME and KDE may raise the app from the notification's desktop entry, which depends on the Phase 7 desktop file name. Check on both desktops.
+- The manual checklist (`docs/qa/phase-4.md`) passed on Ubuntu 26.04 GNOME Wayland on 2026-12-14, except steps 10 (index deleted) and 12 (time zone), which haven't been run. KDE and Fedora haven't been tried.
+- Whether clicking the reminder notification focuses the app (§6) on KDE. It does on GNOME Wayland (QA, 2026-12-14). `tauri-plugin-notification` has no click callback on Linux; GNOME and KDE may raise the app from the notification's desktop entry, which depends on the Phase 7 desktop file name. Check on both desktops.
 - `tauri-plugin-single-instance` (§7) isn't added yet. The library lock already refuses a second copy; the plugin would focus the running window instead. It talks over the session bus, so a development or e2e launch could be handed to a copy of the app the developer has open. Worth adding with the Phase 7 packaging work.
 - Flaky e2e tests, also on the Phase 4 commits before the QA changes: `editor.e2e.ts` sometimes doesn't apply Ctrl+] (text size) to a selection made with `setTextSelection`, which also fails its relaunch test; the restore-then-undo step in `backups.e2e.ts` and the keystroke latency budget in `performance.e2e.ts` each failed once in five runs. All three passed on other runs. The cause isn't known yet.
 

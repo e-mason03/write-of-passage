@@ -26,7 +26,7 @@ Mark each step ✅, ❌ (with a note) or — (not run).
 
 | Configuration | Session | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | Tester and date | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Ubuntu 26.04 LTS, GNOME | Wayland | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | | |
+| Ubuntu 26.04 LTS, GNOME | Wayland | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — | ✅ | — | ✅ | ✅ | ✅ | Ethan Mason, 2026-12-14 | 10 and 12 not run yet. 13: clicking the notification focused the app. Changes from this run: adjust words takes a number and a "Take these words away" checkbox; streaks can be hidden; a "Goal reached" message; the reminder time is picked by hour, minute and AM/PM (steps 5, 13–15). |
 | Ubuntu 26.04 LTS, KDE Plasma | Wayland | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | | |
 | Ubuntu 26.04 LTS, KDE Plasma | X11 | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | | |
 | Fedora (current), GNOME | Wayland | — | — | — | — | — | — | — | — | — | — | — | — | — | — | — | | |
