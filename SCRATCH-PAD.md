@@ -46,6 +46,7 @@ A running log of important project discoveries, improvements, and ideas.
 - **Found while building Phase 4:**
   - `backup::restore` tests failed now and then in a full `cargo test` run (also on `main`) with a "failpoint" error. The mid-swap test turns on `backup::restore-move-in` in-process, and the other two tests that move files through that point ran in parallel. They now hold `fail::FailScenario`'s lock while they run.
   - The e2e test's "+50 within 3 seconds" took 3.7 s: autosave takes 2 s, and the panel's 2-second refresh throttle was already armed by a `goals://changed` that had nothing to do with goals. Every settings save (recent documents, tree state) reset the goal rules and announced a change. Rules now announce only when they differ.
+  - Found in Phase 4 QA step 12: a goal event's `tz` label came from `iana_time_zone`, which reads `/etc/localtime` and ignores `TZ`, while `date` comes from chrono, which honours it. Under `TZ=Pacific/Kiritimati` a line said `"date":"2026-12-15","tz":"America/Chicago"`. The label now follows `TZ` when it names a zone (`goals::batch::zone_name`). Only the label was wrong; nothing reads it, and the numbers were right.
   - Before the Phase 4 change, "Replace current" for a document restored from a backup reached goals as an outside edit. It's an edit made in the app, so its rescan now records `source: "editor"` (`State::scan_source`).
 
 - **Found by CI on the Phase 2 pull request:**
@@ -215,7 +216,7 @@ None of these block Phase 0. Each one needs checking against current documentati
 - The keyring, FAT hard-link and `systemd-analyze` tests only run fully in CI (the keyring one is `#[ignore]` locally, so it never touches a real keyring). The new CI step that runs them hasn't run yet.
 
 **Phase 4**
-- The manual checklist (`docs/qa/phase-4.md`) passed on Ubuntu 26.04 GNOME Wayland on 2026-12-14, except steps 10 (index deleted) and 12 (time zone), which haven't been run. KDE and Fedora haven't been tried.
+- The manual checklist (`docs/qa/phase-4.md`) passed on Ubuntu 26.04 GNOME Wayland on 2026-12-14, all 15 steps. KDE and Fedora haven't been tried.
 - Whether clicking the reminder notification focuses the app (§6) on KDE. It does on GNOME Wayland (QA, 2026-12-14). `tauri-plugin-notification` has no click callback on Linux; GNOME and KDE may raise the app from the notification's desktop entry, which depends on the Phase 7 desktop file name. Check on both desktops.
 - `tauri-plugin-single-instance` (§7) isn't added yet. The library lock already refuses a second copy; the plugin would focus the running window instead. It talks over the session bus, so a development or e2e launch could be handed to a copy of the app the developer has open. Worth adding with the Phase 7 packaging work.
 - Flaky e2e tests, also on the Phase 4 commits before the QA changes: `editor.e2e.ts` sometimes doesn't apply Ctrl+] (text size) to a selection made with `setTextSelection`, which also fails its relaunch test; the restore-then-undo step in `backups.e2e.ts` and the keystroke latency budget in `performance.e2e.ts` each failed once in five runs. All three passed on other runs. The cause isn't known yet.
