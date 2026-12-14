@@ -11,6 +11,8 @@ import type {
 } from "../lib/ipc";
 
 const fmt = new Intl.NumberFormat("en", { maximumFractionDigits: 0 });
+/** Page targets: tenths only when there are some ("10", "2.5"). */
+const fmtTarget = new Intl.NumberFormat("en", { maximumFractionDigits: 1 });
 const fmt1 = new Intl.NumberFormat("en", {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
@@ -79,7 +81,9 @@ export function valueText(metric: GoalMetric, n: number): string {
 /** "1,430 / 2,000", or "6.2 / 10 pages (1,550 words)" (spec §5). */
 export function amountText(s: GoalStatus): string {
   const { metric } = s.goal;
-  const base = `${valueText(metric, s.progress)} / ${formatCount(s.target)}`;
+  const target =
+    metric === "pages" ? fmtTarget.format(s.target) : formatCount(s.target);
+  const base = `${valueText(metric, s.progress)} / ${target}`;
   if (metric !== "pages") return base;
   return `${base} pages (${formatCount(s.words ?? 0)} words)`;
 }

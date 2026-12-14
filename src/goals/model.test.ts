@@ -86,6 +86,17 @@ describe("goal cards", () => {
         }),
       ),
     ).toBe("6.2 / 10 pages (1,550 words)");
+    // Page targets can have tenths.
+    expect(
+      amountText(
+        status({
+          goal: { ...goal, metric: "pages" },
+          progress: 1,
+          target: 2.5,
+          words: 250,
+        }),
+      ),
+    ).toBe("1.0 / 2.5 pages (250 words)");
     expect(
       amountText(
         status({
