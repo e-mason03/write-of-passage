@@ -26,7 +26,11 @@ const REMINDER_FIRED: &str = "goals_reminder_fired";
 #[derive(Debug, Clone, PartialEq)]
 pub enum Notice {
     Changed,
-    LargePaste { project_id: String, added: u32 },
+    LargePaste {
+        project_id: String,
+        added: u32,
+        date: NaiveDate,
+    },
     Reminder(String),
 }
 
@@ -42,9 +46,15 @@ impl Notice {
     pub fn payload(&self) -> serde_json::Value {
         match self {
             Notice::Changed => serde_json::json!({}),
-            Notice::LargePaste { project_id, added } => {
-                serde_json::json!({ "project_id": project_id, "added": added })
-            }
+            Notice::LargePaste {
+                project_id,
+                added,
+                date,
+            } => serde_json::json!({
+                "project_id": project_id,
+                "added": added,
+                "date": date.to_string(),
+            }),
             Notice::Reminder(text) => serde_json::json!({ "text": text }),
         }
     }
@@ -201,40 +211,56 @@ impl Goals {
             removed: d.removed,
             source: a.source,
         };
-        if let Err(e) = self.record_change(change, Stamp::now(), Instant::now()) {
+        let stamp = Stamp::now();
+        let date = stamp.date;
+        if let Err(e) = self.record_change(change, stamp, Instant::now()) {
             tracing::warn!(error = %e, "couldn't record writing for goals");
         }
         if a.source == Source::Editor && d.added > LARGE_PASTE {
             (self.notify)(Notice::LargePaste {
                 project_id: a.project_id.to_string(),
                 added: d.added,
+                date,
             });
         }
     }
 
     pub fn record_change(&self, change: Change, stamp: Stamp, now: Instant) -> AppResult<()> {
-        let closed = lock(&self.batch)?.add(change, stamp, now);
-        if let Some(p) = closed {
-            self.write_words(&[p])?;
+        {
+            let mut batch = lock(&self.batch)?;
+            if let Some(p) = batch.add(change, stamp, now) {
+                self.write_words(&mut batch, vec![p])?;
+            }
         }
         (self.notify)(Notice::Changed);
         Ok(())
     }
 
-    fn write_words(&self, batches: &[Pending]) -> AppResult<()> {
+    /// Appends batches and brings the cache up to date. The caller holds the
+    /// batch lock throughout, so a status read finds each batch in exactly one
+    /// place. Batches that couldn't be appended go back to be tried again.
+    fn write_words(&self, batch: &mut Batcher, batches: Vec<Pending>) -> AppResult<()> {
         if batches.is_empty() {
             return Ok(());
         }
-        {
+        let mut written = 0;
+        let appended = (|| -> AppResult<()> {
             let mut w = lock(&self.writer)?;
-            for p in batches {
+            for p in &batches {
+                fail::fail_point!("goals::append-words", |_| Err(internal()));
                 w.append(&Event {
                     v: VERSION,
                     id: uuid::Uuid::new_v4().to_string(),
                     ts: p.stamp.ts_string(),
                     body: p.body(),
                 })?;
+                written += 1;
             }
+            Ok(())
+        })();
+        if let Err(e) = appended {
+            batch.put_back(batches.into_iter().skip(written).collect());
+            return Err(e);
         }
         self.catch_up()?;
         Ok(())
@@ -243,8 +269,12 @@ impl Goals {
     /// Writes batches a minute old, syncs the log every 30 seconds, and
     /// checks the reminder.
     pub fn tick(&self, now: Instant) -> AppResult<()> {
-        let due = lock(&self.batch)?.due(now);
-        self.write_words(&due)?;
+        {
+            let mut batch = lock(&self.batch)?;
+            let due = batch.due(now);
+            fail::fail_point!("goals::batch-taken");
+            self.write_words(&mut batch, due)?;
+        }
         {
             let mut last = lock(&self.last_sync)?;
             if now.saturating_duration_since(*last) >= SYNC_EVERY {
@@ -257,8 +287,11 @@ impl Goals {
 
     /// Writes everything waiting and syncs the log (on quit, or closing the library).
     pub fn flush(&self) -> AppResult<()> {
-        let all = lock(&self.batch)?.drain();
-        self.write_words(&all)?;
+        {
+            let mut batch = lock(&self.batch)?;
+            let all = batch.drain();
+            self.write_words(&mut batch, all)?;
+        }
         lock(&self.writer)?.sync()?;
         Ok(())
     }
@@ -297,8 +330,10 @@ impl Goals {
         Ok(())
     }
 
-    fn extra(&self) -> AppResult<Vec<Extra>> {
-        Ok(lock(&self.batch)?
+    /// What's waiting to be written. Read it under the same batch lock as the
+    /// cache, so a batch being written isn't counted twice or missed.
+    fn extra(batch: &Batcher) -> Vec<Extra> {
+        batch
             .pending()
             .map(|p| Extra {
                 date: p.stamp.date,
@@ -307,7 +342,7 @@ impl Goals {
                 added: i64::from(p.change.added),
                 removed: i64::from(p.change.removed),
             })
-            .collect())
+            .collect()
     }
 
     fn rules(&self) -> AppResult<Rules> {
@@ -316,7 +351,9 @@ impl Goals {
 
     /// Everything the Goals panel shows (spec §4.4).
     pub fn status(&self, today: NaiveDate) -> AppResult<Status> {
-        let extra = self.extra()?;
+        let batch = lock(&self.batch)?;
+        let extra = Self::extra(&batch);
+        fail::fail_point!("goals::status-read-batch");
         let rules = self.rules()?;
         let db = lock(&self.db)?;
         let goals = stats::goals(&db)?;
@@ -336,7 +373,8 @@ impl Goals {
             created: String::new(),
             archived: None,
         };
-        let extra = self.extra()?;
+        let batch = lock(&self.batch)?;
+        let extra = Self::extra(&batch);
         let rules = self.rules()?;
         Ok(eval::preview(
             &*lock(&self.db)?,
@@ -444,6 +482,32 @@ impl Goals {
                 project: project_id.to_string(),
                 delta,
                 note: note.trim().to_string(),
+                paste: false,
+            },
+        )
+    }
+
+    /// "Don't count this paste" (spec §7): takes the words off on the day they
+    /// were pasted, gross goals and the writing streak included.
+    pub fn uncount_paste(
+        &self,
+        added: u32,
+        project_id: &str,
+        date: NaiveDate,
+        stamp: &Stamp,
+    ) -> AppResult<Event> {
+        if added == 0 || date > stamp.date {
+            return Err(invalid("That paste can't be taken off."));
+        }
+        self.append(
+            stamp,
+            Body::ManualWords {
+                date: date.to_string(),
+                tz: stamp.tz.clone(),
+                project: project_id.to_string(),
+                delta: -i64::from(added),
+                note: "Didn't count a paste".into(),
+                paste: true,
             },
         )
     }
@@ -733,6 +797,148 @@ mod tests {
     }
 
     #[test]
+    fn an_uncounted_paste_comes_off_gross_goals_and_the_writing_streak() {
+        let f = fixture();
+        let net = f
+            .goals
+            .save_goal(words_goal(1000.0), &stamp(TODAY))
+            .unwrap();
+        let mut gross = words_goal(1000.0);
+        gross.count_mode = Some(CountMode::Gross);
+        let gross = f.goals.save_goal(gross, &stamp(TODAY)).unwrap();
+        let progress = |g: &Goals, id: &str| {
+            let s = g.status(today()).unwrap();
+            let p = s.goals.iter().find(|x| x.goal.id == id).unwrap().progress;
+            (p, s.written_today)
+        };
+        let t0 = Instant::now();
+        f.goals
+            .record_change(change(300), stamp(TODAY), t0)
+            .unwrap();
+        f.goals
+            .record_change(change(6000), stamp(TODAY), t0)
+            .unwrap();
+        let undo = f
+            .goals
+            .uncount_paste(6000, "p", today(), &stamp("2026-11-28"))
+            .unwrap();
+        // Dated the day of the paste, even when clicked after midnight.
+        assert!(
+            matches!(&undo.body, Body::ManualWords { date, paste: true, delta: -6000, .. } if date == TODAY)
+        );
+        assert_eq!(progress(&f.goals, &net.id), (300.0, 300));
+        assert_eq!(progress(&f.goals, &gross.id), (300.0, 300));
+        assert_eq!(f.goals.status(today()).unwrap().writing_streak, 1);
+        assert_eq!(f.goals.entries().unwrap()[0].kind, "paste");
+
+        f.goals.revoke(&undo.id, &stamp(TODAY)).unwrap();
+        assert_eq!(progress(&f.goals, &gross.id), (6300.0, 6300));
+        f.goals
+            .uncount_paste(6000, "p", today(), &stamp(TODAY))
+            .unwrap();
+        f.goals.flush().unwrap();
+
+        // A replay agrees.
+        let before = f.goals.status(today()).unwrap();
+        f.goals.rebuild().unwrap();
+        assert_eq!(f.goals.status(today()).unwrap(), before);
+        assert_eq!(progress(&f.goals, &gross.id), (300.0, 300));
+        assert!(
+            f.goals
+                .uncount_paste(0, "p", today(), &stamp(TODAY))
+                .is_err()
+        );
+        assert!(
+            f.goals
+                .uncount_paste(10, "p", "2026-11-29".parse().unwrap(), &stamp(TODAY))
+                .is_err()
+        );
+    }
+
+    #[cfg(feature = "failpoints")]
+    #[test]
+    fn writing_waits_in_its_batch_when_the_log_cant_be_written() {
+        let f = fixture();
+        f.goals.save_goal(words_goal(100.0), &stamp(TODAY)).unwrap();
+        let t0 = Instant::now();
+        f.goals.record_change(change(40), stamp(TODAY), t0).unwrap();
+        let scenario = fail::FailScenario::setup();
+        fail::cfg("goals::append-words", "return").unwrap();
+        assert!(f.goals.tick(t0 + crate::goals::batch::WINDOW).is_err());
+        assert!(f.goals.flush().is_err());
+        assert_eq!(f.goals.status(today()).unwrap().goals[0].progress, 40.0);
+        scenario.teardown();
+        f.goals.flush().unwrap();
+        assert_eq!(f.goals.status(today()).unwrap().goals[0].progress, 40.0);
+        let words = log::read_from(&log::path(&f.root, "dev"), 0)
+            .unwrap()
+            .events
+            .into_iter()
+            .filter(|e| matches!(e.body, Body::Words { .. }))
+            .count();
+        assert_eq!(words, 1);
+    }
+
+    #[cfg(feature = "failpoints")]
+    #[test]
+    fn status_counts_a_batch_once_while_it_is_written() {
+        use std::sync::mpsc;
+        let f = fixture();
+        f.goals
+            .save_goal(words_goal(1000.0), &stamp(TODAY))
+            .unwrap();
+        let t0 = Instant::now();
+        let t1 = t0 + crate::goals::batch::WINDOW;
+        let t2 = t1 + crate::goals::batch::WINDOW;
+        let scenario = fail::FailScenario::setup();
+
+        // A status read while a tick holds a batch it hasn't written yet.
+        f.goals.record_change(change(10), stamp(TODAY), t0).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let (g, tx) = (Arc::downgrade(&f.goals), Mutex::new(tx));
+        fail::cfg_callback("goals::batch-taken", move || {
+            let (g, tx) = (g.upgrade().unwrap(), tx.lock().unwrap().clone());
+            std::thread::spawn(move || {
+                tx.send(g.status(today()).unwrap().goals[0].progress)
+                    .unwrap()
+            });
+            std::thread::sleep(Duration::from_millis(100));
+        })
+        .unwrap();
+        f.goals.tick(t1).unwrap();
+        fail::remove("goals::batch-taken");
+        assert_eq!(rx.recv().unwrap(), 10.0, "the batch went missing");
+
+        // A tick writing the batch a status read has already counted.
+        f.goals.record_change(change(5), stamp(TODAY), t1).unwrap();
+        let g = Arc::downgrade(&f.goals);
+        fail::cfg_callback("goals::status-read-batch", move || {
+            let g = g.upgrade().unwrap();
+            std::thread::spawn(move || g.tick(t2).unwrap());
+            std::thread::sleep(Duration::from_millis(100));
+        })
+        .unwrap();
+        let p = f.goals.status(today()).unwrap().goals[0].progress;
+        fail::remove("goals::status-read-batch");
+        assert_eq!(p, 15.0, "the batch was counted twice");
+        scenario.teardown();
+        let words = || {
+            log::read_from(&log::path(&f.root, "dev"), 0)
+                .unwrap()
+                .events
+                .into_iter()
+                .filter(|e| matches!(e.body, Body::Words { .. }))
+                .count()
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while words() < 2 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(words(), 2);
+        assert_eq!(f.goals.status(today()).unwrap().goals[0].progress, 15.0);
+    }
+
+    #[test]
     fn a_large_paste_from_the_editor_is_flagged() {
         let f = fixture();
         let big = "word ".repeat(5001);
@@ -744,10 +950,36 @@ mod tests {
             source: Source::Editor,
         };
         f.goals.record(&a);
-        assert!(f.seen.lock().unwrap().contains(&Notice::LargePaste {
-            project_id: "p".into(),
-            added: 5001
-        }));
+        let notice = f
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|n| matches!(n, Notice::LargePaste { .. }))
+            .cloned()
+            .unwrap();
+        // The undo is dated with the paste: the day it was batched on.
+        let Notice::LargePaste {
+            project_id,
+            added,
+            date,
+        } = &notice
+        else {
+            unreachable!()
+        };
+        assert_eq!((project_id.as_str(), *added), ("p", 5001));
+        let pending = lock(&f.goals.batch)
+            .unwrap()
+            .pending()
+            .next()
+            .unwrap()
+            .stamp
+            .date;
+        assert_eq!(*date, pending);
+        assert_eq!(
+            notice.payload(),
+            serde_json::json!({ "project_id": "p", "added": 5001, "date": pending.to_string() })
+        );
         f.seen.lock().unwrap().clear();
         f.goals.record(&Activity {
             source: Source::External,

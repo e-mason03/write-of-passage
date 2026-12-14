@@ -49,6 +49,10 @@ pub enum Body {
         delta: i64,
         #[serde(default)]
         note: String,
+        /// "Don't count this paste": the words come off what was added, so
+        /// gross goals and the writing streak drop them too.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        paste: bool,
     },
     ManualPublication {
         date: String,

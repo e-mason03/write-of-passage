@@ -191,6 +191,22 @@ pub async fn goals_adjust_words(
     .await
 }
 
+/// "Don't count this paste" (Phase 4 §7), for the day it was pasted.
+#[tauri::command]
+pub async fn goals_uncount_paste(
+    app: AppHandle,
+    added: u32,
+    project_id: String,
+    date: String,
+) -> AppResult<()> {
+    let day = self::date(&date)?;
+    with_goals(app, move |g| {
+        g.uncount_paste(added, &project_id, day, &Stamp::now())
+            .map(drop)
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn goals_record_publication(
     app: AppHandle,

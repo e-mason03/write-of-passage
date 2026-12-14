@@ -109,6 +109,7 @@ pub fn run() {
             goals_commands::goal_archive,
             goals_commands::goal_delete,
             goals_commands::goals_adjust_words,
+            goals_commands::goals_uncount_paste,
             goals_commands::goals_record_publication,
             goals_commands::goals_entries,
             goals_commands::goals_revoke,

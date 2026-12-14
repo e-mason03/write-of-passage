@@ -124,20 +124,22 @@ function ShellInner({
         ),
     );
     // A huge paste counts, but can be taken back (Phase 4 §7).
-    const stopPaste = onEvent("goals://large-paste", ({ project_id, added }) =>
-      ws
-        .getState()
-        .notify(
-          `That save added ${formatCount(added)} words to your goals.`,
-          undefined,
-          {
-            label: "Don't count this paste",
-            run: () =>
-              void ipc
-                .goalsAdjustWords(-added, project_id, "Didn't count a paste")
-                .catch((e) => ws.getState().notify(toAppError(e).message)),
-          },
-        ),
+    const stopPaste = onEvent(
+      "goals://large-paste",
+      ({ project_id, added, date }) =>
+        ws
+          .getState()
+          .notify(
+            `That save added ${formatCount(added)} words to your goals.`,
+            undefined,
+            {
+              label: "Don't count this paste",
+              run: () =>
+                void ipc
+                  .goalsUncountPaste(added, project_id, date)
+                  .catch((e) => ws.getState().notify(toAppError(e).message)),
+            },
+          ),
     );
     return () => {
       if (timer) clearTimeout(timer);

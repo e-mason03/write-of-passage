@@ -33,20 +33,22 @@ pub fn apply(tx: &Transaction, device: &str, e: &Event) -> rusqlite::Result<()> 
             project,
             delta,
             note,
+            paste,
             ..
         } => {
             if revoked(tx, &e.id)? {
                 return Ok(());
             }
+            let kind = if *paste { "paste" } else { "words" };
             let fresh = tx.execute(
                 "INSERT OR IGNORE INTO manual_entries (id, kind, ts, date, project_id, delta, note)
-                 VALUES (?1, 'words', ?2, ?3, ?4, ?5, ?6)",
-                params![e.id, e.ts, date, project, delta, note],
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![e.id, kind, e.ts, date, project, delta, note],
             )?;
             if fresh == 0 {
                 return Ok(());
             }
-            let (a, r) = split(*delta);
+            let (a, r) = split(kind, *delta);
             add_words(tx, date, project, "", "manual", a, r)
         }
         Body::ManualPublication {
@@ -154,8 +156,8 @@ pub fn apply(tx: &Transaction, device: &str, e: &Event) -> rusqlite::Result<()> 
                 .optional()?;
             tx.execute("DELETE FROM manual_entries WHERE id = ?1", [event_id])?;
             match entry {
-                Some((kind, date, project, Some(delta))) if kind == "words" => {
-                    let (a, r) = split(delta);
+                Some((kind, date, project, Some(delta))) if kind != "publication" => {
+                    let (a, r) = split(&kind, delta);
                     add_words(tx, &date, &project, "", "manual", -a, -r)
                 }
                 Some(_) => {
@@ -168,9 +170,14 @@ pub fn apply(tx: &Transaction, device: &str, e: &Event) -> rusqlite::Result<()> 
     }
 }
 
-/// A manual delta as (added, removed): negative ones are stored as removed.
-fn split(delta: i64) -> (i64, i64) {
-    if delta >= 0 { (delta, 0) } else { (0, -delta) }
+/// A manual delta as (added, removed): negative ones are stored as removed,
+/// except an uncounted paste, which takes back what was added.
+fn split(kind: &str, delta: i64) -> (i64, i64) {
+    if delta >= 0 || kind == "paste" {
+        (delta, 0)
+    } else {
+        (0, -delta)
+    }
 }
 
 fn revoked(tx: &Transaction, id: &str) -> rusqlite::Result<bool> {
@@ -360,6 +367,7 @@ mod tests {
                 project: "p".into(),
                 delta,
                 note: String::new(),
+                paste: false,
             },
         )
     }

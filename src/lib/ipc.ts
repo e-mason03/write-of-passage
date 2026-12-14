@@ -438,7 +438,8 @@ export interface GoalInput {
 /** A manual entry (Phase 4 §5). */
 export interface GoalEntry {
   id: string;
-  kind: "words" | "publication";
+  /** `paste`: a paste taken back with "Don't count this paste". */
+  kind: "words" | "paste" | "publication";
   ts: string;
   date: string;
   project_id: string;
@@ -460,7 +461,8 @@ export interface LibraryEvents {
   /** Goal events were applied, or writing was recorded (Phase 4 §4.4). */
   "goals://changed": Record<string, never>;
   /** One save added more than 5,000 words (Phase 4 §7). */
-  "goals://large-paste": { project_id: string; added: number };
+  /** `date` is the day the paste counted on. */
+  "goals://large-paste": { project_id: string; added: number; date: string };
   /** The end-of-day reminder fired (Phase 4 §6). */
   "goals://reminder": { text: string };
 }
@@ -583,6 +585,9 @@ export function createIpc(call: Invoke) {
     goalDelete: (id: string) => send<void>("goal_delete", { id }),
     goalsAdjustWords: (delta: number, projectId: string, note: string) =>
       send<void>("goals_adjust_words", { delta, projectId, note }),
+    /** "Don't count this paste": off gross goals and the streak too. */
+    goalsUncountPaste: (added: number, projectId: string, date: string) =>
+      send<void>("goals_uncount_paste", { added, projectId, date }),
     goalsRecordPublication: (p: {
       title: string;
       url: string | null;

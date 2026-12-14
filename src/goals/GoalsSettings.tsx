@@ -76,6 +76,46 @@ function TimePicker({
   );
 }
 
+/** Saves each valid number as it's typed, but can be emptied to retype. */
+function ThresholdInput({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: number;
+  disabled: boolean;
+  onChange: (v: number) => void;
+}) {
+  const [text, setText] = useState(String(value));
+  // Follow the saved value when it changes from elsewhere.
+  const [saved, setSaved] = useState(value);
+  if (saved !== value) {
+    setSaved(value);
+    setText(String(value));
+  }
+  return (
+    <input
+      type="number"
+      min={1}
+      max={100000}
+      disabled={disabled}
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        const v = Number(e.target.value);
+        if (
+          e.target.value !== "" &&
+          Number.isInteger(v) &&
+          v >= 1 &&
+          v <= 100000
+        )
+          onChange(v);
+      }}
+      onBlur={() => setText(String(value))}
+    />
+  );
+}
+
 export function GoalsSettings() {
   const goals = useSettings((s) => s.settings.goals);
   const update = useSettings((s) => s.update);
@@ -154,17 +194,12 @@ export function GoalsSettings() {
       )}
       <label>
         Words for a day to count toward the writing streak{" "}
-        <input
-          type="number"
-          min={1}
-          max={100000}
-          disabled={!goals.show_streaks}
+        <ThresholdInput
           value={goals.daily_streak_threshold}
-          onChange={(e) => {
-            const v = Number(e.target.value);
-            if (Number.isInteger(v) && v >= 1 && v <= 100000)
-              void update({ goals: { daily_streak_threshold: v } });
-          }}
+          disabled={!goals.show_streaks}
+          onChange={(v) =>
+            void update({ goals: { daily_streak_threshold: v } })
+          }
         />
       </label>
 
@@ -204,9 +239,9 @@ export function GoalsSettings() {
             <li key={e.id}>
               <span>
                 {e.date} · {names[e.project_id] ?? "A deleted project"} ·{" "}
-                {e.kind === "words"
-                  ? `${(e.delta ?? 0) > 0 ? "+" : ""}${formatCount(e.delta ?? 0)} words`
-                  : `Published “${e.title ?? ""}”`}
+                {e.kind === "publication"
+                  ? `Published “${e.title ?? ""}”`
+                  : `${(e.delta ?? 0) > 0 ? "+" : ""}${formatCount(e.delta ?? 0)} words`}
                 {e.note && <span className="muted"> · {e.note}</span>}
               </span>
               <button onClick={() => setRevoking(e)}>Delete</button>

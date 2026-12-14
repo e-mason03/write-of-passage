@@ -167,6 +167,36 @@ describe("Phase 4: goals", () => {
     await browser.keys("Escape");
   });
 
+  it("lets the streak threshold be cleared and retyped", async () => {
+    const open = async () => {
+      await $("button=Settings").click();
+      await $("button[role='tab']=Goals").click();
+    };
+    const box = () =>
+      $("label*=Words for a day to count toward the writing streak").$("input");
+    await open();
+    await box().click();
+    await browser.keys(["Control", "a"]);
+    await browser.keys("Backspace");
+    await expect(box()).toHaveValue("");
+    await browser.keys(["5", "0"]);
+    await expect(box()).toHaveValue("50");
+    await browser.keys("Escape");
+    await open();
+    await expect(box()).toHaveValue("50");
+    // Leaving it empty puts back the saved value.
+    await box().click();
+    await browser.keys(["Control", "a"]);
+    await browser.keys("Backspace");
+    await browser.keys("Tab");
+    await expect(box()).toHaveValue("50");
+    await box().click();
+    await browser.keys(["Control", "a"]);
+    await browser.keys("1");
+    await expect(box()).toHaveValue("1");
+    await browser.keys("Escape");
+  });
+
   it("hides streaks when they're turned off", async () => {
     const streak = $("p[aria-label='Writing streak']");
     await streak.waitForDisplayed();
@@ -203,6 +233,34 @@ describe("Phase 4: goals", () => {
     await expect(picker().$("select[aria-label='Minute']")).toHaveValue("5");
     await expect(picker().$("select[aria-label='AM or PM']")).toHaveValue("am");
     await $("label*=Remind me at the end of the day").$("input").click();
+    await browser.keys("Escape");
+  });
+
+  it("takes an uncounted paste back off the goal", async () => {
+    const before = await amount();
+    await browser.keys(["Control", "p"]);
+    await $("input[aria-label='Document title']").setValue("Goal words");
+    await browser.keys("Enter");
+    await browser.waitUntil(async () =>
+      (await $(".statusbar .save-state").getText()).startsWith("Saved"),
+    );
+    const paste = Array.from({ length: 5001 }, (_, i) => `paste${i}`).join(" ");
+    await browser.execute((t) => {
+      const ed = (window as unknown as Win).__wopEditor;
+      ed.commands.focus("end");
+      ed.commands.insertContent(` ${t}`);
+    }, paste);
+    const undo = $("button=Don't count this paste");
+    await undo.waitForDisplayed({ timeout: 10_000 });
+    await undo.click();
+    await browser.waitUntil(async () => (await amount()) === before, {
+      timeoutMsg: "the paste still counts",
+    });
+    await $("button=Settings").click();
+    await $("button[role='tab']=Goals").click();
+    await expect($("ul[aria-label='Manual entries']")).toHaveText(
+      expect.stringContaining("−5,001 words · Didn't count a paste"),
+    );
     await browser.keys("Escape");
   });
 });

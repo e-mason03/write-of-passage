@@ -87,6 +87,8 @@ impl Pending {
 #[derive(Debug, Default)]
 pub struct Batcher {
     pending: HashMap<String, Pending>,
+    /// Batches whose write failed, tried again first.
+    retry: Vec<Pending>,
 }
 
 impl Batcher {
@@ -118,7 +120,12 @@ impl Batcher {
         done
     }
 
-    /// Batches at least `WINDOW` old, oldest first.
+    /// Takes back batches that couldn't be written.
+    pub fn put_back(&mut self, batches: Vec<Pending>) {
+        self.retry.extend(batches);
+    }
+
+    /// Batches at least `WINDOW` old, oldest first, after any put back.
     pub fn due(&mut self, now: Instant) -> Vec<Pending> {
         let ids: Vec<String> = self
             .pending
@@ -131,18 +138,22 @@ impl Batcher {
             .filter_map(|id| self.pending.remove(id))
             .collect();
         out.sort_by_key(|p| p.stamp.ts);
-        out
+        let mut all = std::mem::take(&mut self.retry);
+        all.extend(out);
+        all
     }
 
     pub fn drain(&mut self) -> Vec<Pending> {
         let mut out: Vec<Pending> = self.pending.drain().map(|(_, p)| p).collect();
         out.sort_by_key(|p| p.stamp.ts);
-        out
+        let mut all = std::mem::take(&mut self.retry);
+        all.extend(out);
+        all
     }
 
     /// What's waiting, so progress can include it before it's written.
     pub fn pending(&self) -> impl Iterator<Item = &Pending> {
-        self.pending.values()
+        self.retry.iter().chain(self.pending.values())
     }
 }
 
@@ -174,6 +185,30 @@ mod tests {
     }
 
     const CHI: Tz = chrono_tz::America::Chicago;
+
+    #[test]
+    fn batches_put_back_after_a_failed_write_go_out_first() {
+        let t0 = Instant::now();
+        let mut b = Batcher::default();
+        b.add(change("d", 10, 0), stamp_in(CHI, "2026-11-27 10:00:00"), t0);
+        let taken = b.due(t0 + WINDOW);
+        b.put_back(taken.clone());
+        // The same document can start a new batch meanwhile.
+        b.add(
+            change("d", 3, 0),
+            stamp_in(CHI, "2026-11-27 10:02:00"),
+            t0 + WINDOW,
+        );
+        assert_eq!(b.pending().map(|p| p.change.added).sum::<u32>(), 13);
+        assert_eq!(b.due(t0 + WINDOW), taken);
+        b.put_back(taken.clone());
+        let all = b.drain();
+        assert_eq!(
+            all.iter().map(|p| p.change.added).collect::<Vec<_>>(),
+            [10, 3]
+        );
+        assert_eq!(b.pending().count(), 0);
+    }
 
     #[test]
     fn the_zone_label_follows_tz_when_it_names_a_zone() {
