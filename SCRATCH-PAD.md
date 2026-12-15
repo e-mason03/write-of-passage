@@ -10,6 +10,7 @@ A running log of important project discoveries, improvements, and ideas.
   - A footnote reference straight before a link or size span (`[^1][a](u)`) reads as a reference link and the footnote is lost. This includes the spec's own rule for a footnote inside a link (`[a](u)[^1][b](u)`). The reference now moves after the link or span.
   - Sized text starting with `^` wrote `[^1]{.size-sm}`, which reads as a footnote reference; `(` after a reference made a link (`[^1](x)`).
   - A nested numbered list starting at 7 can't interrupt its item's text, and an empty nested item (`  -`) after the parent's text is a setext underline.
+- **Found by the first weekly fuzz run (2026-12-14), and fixed in the serializer:** U+FEFF that wasn't first in a file (`"\n\u{feff}"`) was kept as text, but serializing put it first, where the next parse stripped it as a byte-order mark. A body that starts with U+FEFF now gets an empty `---`/`---` front matter, the same guard used for a body that looks like front matter. The property tests' input alphabet now includes U+FEFF, so they find this one without the fuzzer.
   - An unclosed code fence swallowed the footnote definitions written after it.
   - A body opening with `---` … `---` read back as front matter.
   - A duplicate footnote definition kept as `Raw` became the first definition on the next read, once the real one moved to the end.
@@ -211,7 +212,7 @@ None of these block Phase 0. Each one needs checking against current documentati
 - Whether the window theme follows the KDE and X11 dark-mode settings. Upstream only tested GNOME with Wayland. Covered by step 4 of the Phase 0 §9 manual test, which was carried over to Phase 2's run because Phase 0 was only tested on GNOME. GNOME 50 has no X11 session, so on Ubuntu 26.04 only KDE can answer the X11 half.
 
 **Phase 1**
-- The weekly 1,000,000-case property run and the 10-minute fuzz job haven't run yet (they need CI on a schedule, and fuzzing needs nightly Rust).
+- The weekly jobs first ran on 2026-12-14. The property run passed. The fuzz job found the U+FEFF bug under Bug Fixes, and the next weekly run will show whether it finds anything else. `cargo fuzz` isn't installed locally, so the crash was reproduced with a test instead.
 
 **Phase 2**
 - The manual checklist (`docs/qa/phase-2.md`) passes except its X11 steps, which need a VM and are deferred to the end of the project.
