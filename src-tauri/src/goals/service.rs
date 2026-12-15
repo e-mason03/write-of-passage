@@ -247,7 +247,14 @@ impl Goals {
         let appended = (|| -> AppResult<()> {
             let mut w = lock(&self.writer)?;
             for p in &batches {
-                fail::fail_point!("goals::append-words", |_| Err(internal()));
+                // Only for the library a test names: tests run side by side.
+                #[cfg(feature = "failpoints")]
+                if fail::eval("goals::append-words", |arg| {
+                    arg == Some(self.root.display().to_string())
+                }) == Some(true)
+                {
+                    return Err(internal());
+                }
                 w.append(&Event {
                     v: VERSION,
                     id: uuid::Uuid::new_v4().to_string(),
@@ -863,7 +870,8 @@ mod tests {
         let t0 = Instant::now();
         f.goals.record_change(change(40), stamp(TODAY), t0).unwrap();
         let scenario = fail::FailScenario::setup();
-        fail::cfg("goals::append-words", "return").unwrap();
+        let at = format!("return({})", f.root.display());
+        fail::cfg("goals::append-words", &at).unwrap();
         assert!(f.goals.tick(t0 + crate::goals::batch::WINDOW).is_err());
         assert!(f.goals.flush().is_err());
         assert_eq!(f.goals.status(today()).unwrap().goals[0].progress, 40.0);
@@ -891,17 +899,24 @@ mod tests {
         let t1 = t0 + crate::goals::batch::WINDOW;
         let t2 = t1 + crate::goals::batch::WINDOW;
         let scenario = fail::FailScenario::setup();
+        // Failpoints are global: act only on this test's own calls.
+        let me = std::thread::current().id();
+        let mine = move || std::thread::current().id() == me;
+        let spawned = Arc::new(Mutex::new(Vec::new()));
 
         // A status read while a tick holds a batch it hasn't written yet.
         f.goals.record_change(change(10), stamp(TODAY), t0).unwrap();
         let (tx, rx) = mpsc::channel();
-        let (g, tx) = (Arc::downgrade(&f.goals), Mutex::new(tx));
+        let (g, tx, s) = (Arc::downgrade(&f.goals), Mutex::new(tx), spawned.clone());
         fail::cfg_callback("goals::batch-taken", move || {
+            if !mine() {
+                return;
+            }
             let (g, tx) = (g.upgrade().unwrap(), tx.lock().unwrap().clone());
-            std::thread::spawn(move || {
+            s.lock().unwrap().push(std::thread::spawn(move || {
                 tx.send(g.status(today()).unwrap().goals[0].progress)
                     .unwrap()
-            });
+            }));
             std::thread::sleep(Duration::from_millis(100));
         })
         .unwrap();
@@ -911,30 +926,32 @@ mod tests {
 
         // A tick writing the batch a status read has already counted.
         f.goals.record_change(change(5), stamp(TODAY), t1).unwrap();
-        let g = Arc::downgrade(&f.goals);
+        let (g, s) = (Arc::downgrade(&f.goals), spawned.clone());
         fail::cfg_callback("goals::status-read-batch", move || {
+            if !mine() {
+                return;
+            }
             let g = g.upgrade().unwrap();
-            std::thread::spawn(move || g.tick(t2).unwrap());
+            s.lock()
+                .unwrap()
+                .push(std::thread::spawn(move || g.tick(t2).unwrap()));
             std::thread::sleep(Duration::from_millis(100));
         })
         .unwrap();
         let p = f.goals.status(today()).unwrap().goals[0].progress;
         fail::remove("goals::status-read-batch");
         assert_eq!(p, 15.0, "the batch was counted twice");
-        scenario.teardown();
-        let words = || {
-            log::read_from(&log::path(&f.root, "dev"), 0)
-                .unwrap()
-                .events
-                .into_iter()
-                .filter(|e| matches!(e.body, Body::Words { .. }))
-                .count()
-        };
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while words() < 2 && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
+        for t in spawned.lock().unwrap().drain(..) {
+            t.join().unwrap();
         }
-        assert_eq!(words(), 2);
+        scenario.teardown();
+        let words = log::read_from(&log::path(&f.root, "dev"), 0)
+            .unwrap()
+            .events
+            .into_iter()
+            .filter(|e| matches!(e.body, Body::Words { .. }))
+            .count();
+        assert_eq!(words, 2);
         assert_eq!(f.goals.status(today()).unwrap().goals[0].progress, 15.0);
     }
 

@@ -206,10 +206,14 @@ impl Library {
         let source = st.scan_source.replace(Source::External);
         let scanned = (|| -> AppResult<_> {
             let before = st.index.nodes()?;
-            fail::fail_point!("storage::scan", |_| Err(AppError::new(
-                ErrorCode::Internal,
-                "failpoint"
-            )));
+            // Only for the library a test names: tests run side by side.
+            #[cfg(feature = "failpoints")]
+            if fail::eval("storage::scan", |arg| {
+                arg == Some(self.root.display().to_string())
+            }) == Some(true)
+            {
+                return Err(AppError::new(ErrorCode::Internal, "failpoint"));
+            }
             // Files the scan rewrote to add an id are indexed with their new
             // hash, so the rescan their write triggers finds nothing new.
             let result = scan::scan(&self.root, &before, reuse)?;
@@ -965,6 +969,11 @@ mod tests {
     }
 
     #[cfg(feature = "failpoints")]
+    fn fail_scans_of(root: &Path) {
+        fail::cfg("storage::scan", &format!("return({})", root.display())).unwrap();
+    }
+
+    #[cfg(feature = "failpoints")]
     #[test]
     fn a_failed_scan_doesnt_leave_the_next_one_counted_as_the_editor() {
         let f = fixture();
@@ -975,7 +984,7 @@ mod tests {
         // As a restore in place does for its rescan.
         f.lib.lock().unwrap().scan_source = Some(Source::Editor);
         let scenario = fail::FailScenario::setup();
-        fail::cfg("storage::scan", "return").unwrap();
+        fail_scans_of(&f.root);
         assert!(f.lib.refresh().is_err());
         scenario.teardown();
         write(
@@ -1005,7 +1014,7 @@ mod tests {
         let lib = Library::open(&f.root, "device-1", Arc::new(|_| {})).unwrap();
         let seen = watch_activity(&lib);
         let scenario = fail::FailScenario::setup();
-        fail::cfg("storage::scan", "return").unwrap();
+        fail_scans_of(&f.root);
         assert!(lib.refresh().is_err());
         scenario.teardown();
         lib.refresh().unwrap();

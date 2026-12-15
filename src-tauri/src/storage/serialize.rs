@@ -1,7 +1,7 @@
 //! AST → canonical Markdown (Phase 1 spec §5.2).
 
 use super::ast::{Block, Document, Footnote, Inline, List, ListItem, Marks, Paragraph, Size};
-use super::parse::{MAX_LIST_START, parse_body, push_text};
+use super::parse::{MAX_LIST_START, is_blank, parse_body, push_text};
 use super::{frontmatter, href};
 use std::collections::{HashMap, HashSet};
 
@@ -192,11 +192,11 @@ fn normalize_block(block: &Block, fids: &HashSet<String>) -> Option<Block> {
             let text = trim_trailing_blank_lines(text);
             let first_content = text
                 .split_inclusive('\n')
-                .take_while(|l| l.trim().is_empty())
+                .take_while(|l| is_blank(l))
                 .map(str::len)
                 .sum::<usize>();
             let text = &text[first_content..];
-            (!text.trim().is_empty()).then(|| Block::Raw {
+            (!is_blank(text)).then(|| Block::Raw {
                 text: text.to_string(),
             })
         }
@@ -206,12 +206,12 @@ fn normalize_block(block: &Block, fids: &HashSet<String>) -> Option<Block> {
 pub(crate) fn trim_trailing_blank_lines(text: &str) -> &str {
     let mut text = text.trim_end_matches('\n');
     while let Some(i) = text.rfind('\n') {
-        if !text[i + 1..].trim().is_empty() {
+        if !is_blank(&text[i + 1..]) {
             break;
         }
         text = text[..i].trim_end_matches('\n');
     }
-    if text.trim().is_empty() { "" } else { text }
+    if is_blank(text) { "" } else { text }
 }
 
 fn clamp_start(start: u32, items: usize) -> u32 {

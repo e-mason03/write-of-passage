@@ -269,7 +269,7 @@ fn markdownish() -> impl Strategy<Value = String> {
                 "\n", "\n\n", "*", "**", "_", "[", "]", "(", ")", "<", ">", "!", "#", "# ", "> ", "- ",
                 "1. ", "   ", "\\", "\\\n", "  \n", "&", "&#x2014;", "— ", "`", "{.size-lg}", "]{.size-xl}",
                 "[^1]", "[^1]: ", "https://x.com", "javascript:", "JaVaScRiPt:", "&#106;", "mailto:a@b.c",
-                "---\n", "---", "\t", "|", "~~~", "    ", "- [ ] ", "@", "\u{feff}",
+                "---\n", "---", "\t", "|", "~~~", "    ", "- [ ] ", "@", "\u{feff}", "\0",
             ])
             .prop_map(String::from),
         ],
@@ -338,6 +338,15 @@ fn a_byte_order_mark_after_the_start_stays_stable() {
         "\u{feff}\n\u{feff}",
         "  \u{feff}",
     ] {
+        let once = serialize(&parse(src));
+        assert_eq!(serialize(&parse(&once)), once, "{src:?}");
+    }
+}
+
+/// Found by the weekly fuzz job: CommonMark reads NUL as U+FFFD.
+#[test]
+fn a_nul_byte_stays_stable() {
+    for src in ["\u{b}\0\r\u{b}", "\0", "a\0b", "    \0", "<div>\0</div>"] {
         let once = serialize(&parse(src));
         assert_eq!(serialize(&parse(&once)), once, "{src:?}");
     }
