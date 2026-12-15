@@ -269,7 +269,7 @@ fn markdownish() -> impl Strategy<Value = String> {
                 "\n", "\n\n", "*", "**", "_", "[", "]", "(", ")", "<", ">", "!", "#", "# ", "> ", "- ",
                 "1. ", "   ", "\\", "\\\n", "  \n", "&", "&#x2014;", "— ", "`", "{.size-lg}", "]{.size-xl}",
                 "[^1]", "[^1]: ", "https://x.com", "javascript:", "JaVaScRiPt:", "&#106;", "mailto:a@b.c",
-                "---\n", "---", "\t", "|", "~~~", "    ", "- [ ] ", "@",
+                "---\n", "---", "\t", "|", "~~~", "    ", "- [ ] ", "@", "\u{feff}",
             ])
             .prop_map(String::from),
         ],
@@ -326,5 +326,19 @@ proptest! {
         }
         let once = serialize(&doc);
         prop_assert_eq!(serialize(&parse(&once)), once);
+    }
+}
+
+/// Found by the weekly fuzz job: a BOM that isn't first in the file.
+#[test]
+fn a_byte_order_mark_after_the_start_stays_stable() {
+    for src in [
+        "\n\u{feff}",
+        "\n\n\u{feff}a",
+        "\u{feff}\n\u{feff}",
+        "  \u{feff}",
+    ] {
+        let once = serialize(&parse(src));
+        assert_eq!(serialize(&parse(&once)), once, "{src:?}");
     }
 }

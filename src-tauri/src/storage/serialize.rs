@@ -53,11 +53,13 @@ pub fn serialize_report(doc: &Document) -> (String, bool) {
     parts.extend(tail);
     let front = frontmatter::serialize(&doc.meta);
     let body = parts.join("\n\n");
-    // A body that opens with `---` … `---` would read back as front matter.
+    // A body that opens with `---` … `---` would read back as front matter,
+    // and one that opens with U+FEFF would lose it as a byte-order mark.
     let front = if front.is_empty()
-        && frontmatter::split(&body)
-            .yaml
-            .is_some_and(|y| frontmatter::parse(y).is_some())
+        && (body.starts_with('\u{feff}')
+            || frontmatter::split(&body)
+                .yaml
+                .is_some_and(|y| frontmatter::parse(y).is_some()))
     {
         "---\n---\n".to_string()
     } else {
