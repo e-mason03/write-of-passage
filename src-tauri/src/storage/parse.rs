@@ -25,14 +25,30 @@ pub fn options() -> Options {
     Options::ENABLE_FOOTNOTES | Options::ENABLE_TASKLISTS
 }
 
-/// LF line endings, no byte-order mark.
+/// LF line endings, no byte-order mark, and NUL read as U+FFFD as CommonMark
+/// does, so raw text keeps what the next parse would see.
 pub fn normalize_source(source: &str) -> Cow<'_, str> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
-    if source.contains('\r') {
-        Cow::Owned(source.replace("\r\n", "\n").replace('\r', "\n"))
+    if source.contains(['\r', '\0']) {
+        Cow::Owned(
+            source
+                .replace("\r\n", "\n")
+                .replace('\r', "\n")
+                .replace('\0', "\u{fffd}"),
+        )
     } else {
         Cow::Borrowed(source)
     }
+}
+
+/// Blank as CommonMark means it: only spaces, tabs and line breaks.
+/// Rust's `trim` also strips characters such as U+000B, which are text here.
+pub(crate) fn is_blank(text: &str) -> bool {
+    text.chars().all(is_blank_char)
+}
+
+fn is_blank_char(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\n')
 }
 
 pub fn parse(source: &str) -> Document {
@@ -221,16 +237,16 @@ fn push_gap(body: &str, gap: Range<usize>, blocks: &mut Vec<Block>) {
         return;
     }
     let text = &body[gap.clone()];
-    let Some(first) = text.find(|c: char| !c.is_whitespace()) else {
+    let Some(first) = text.find(|c: char| !is_blank_char(c)) else {
         return;
     };
-    let last = text.rfind(|c: char| !c.is_whitespace()).unwrap_or(first);
+    let last = text.rfind(|c: char| !is_blank_char(c)).unwrap_or(first);
     let from = text[..first].rfind('\n').map_or(0, |i| i + 1);
     let to = text[last..].find('\n').map_or(text.len(), |i| last + i);
     // One block per run of non-blank lines, as each would be on its own.
     let mut chunk: Vec<&str> = Vec::new();
     for line in text[from..to].split('\n').chain(std::iter::once("")) {
-        if line.trim().is_empty() {
+        if is_blank(line) {
             if !chunk.is_empty() {
                 blocks.push(Block::Raw {
                     text: chunk.join("\n"),
