@@ -1,0 +1,23 @@
+{
+  "note": "Net 600−400+300=500, gross 900. Expected by Friday: 1000×5/7≈714.29; within 10% below is 642.86, so net is behind and gross ahead. Per day: 500÷3 and 100÷3 (Fri–Sun).",
+  "today": "2026-11-27",
+  "expect": {
+    "goals": {
+      "net": {
+        "progress": 500,
+        "remaining": 500,
+        "expected_now": 714.2857142857143,
+        "pace": "behind",
+        "per_day_needed": 166.66666666666666,
+        "met": false
+      },
+      "gross": {
+        "progress": 900,
+        "remaining": 100,
+        "pace": "ahead",
+        "per_day_needed": 33.333333333333336,
+        "met": false
+      }
+    }
+  }
+}

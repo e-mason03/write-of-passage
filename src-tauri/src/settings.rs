@@ -1,4 +1,5 @@
 use crate::error::{AppError, AppResult, ErrorCode};
+pub use crate::goals::event::CountMode;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -269,6 +270,84 @@ impl BackupSettings {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReminderSettings {
+    pub enabled: bool,
+    /// Local time, `HH:MM`.
+    pub time: String,
+}
+
+impl Default for ReminderSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            time: "20:00".into(),
+        }
+    }
+}
+
+impl ReminderSettings {
+    pub fn at(&self) -> Option<chrono::NaiveTime> {
+        chrono::NaiveTime::parse_from_str(&self.time, "%H:%M").ok()
+    }
+}
+
+/// Goals (Phase 4 spec §3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GoalSettings {
+    /// Any weekday, in lower case.
+    pub week_start: String,
+    pub default_count_mode: CountMode,
+    pub count_external_edits: bool,
+    /// Whether a successful publish as a draft counts (Phase 5 §8).
+    pub count_drafts: bool,
+    pub reminder: ReminderSettings,
+    /// Words added in a day for it to count toward the writing streak.
+    pub daily_streak_threshold: u32,
+    /// Show the writing streak and each goal's streak.
+    pub show_streaks: bool,
+    /// Pop up a message when a goal is reached.
+    pub celebrate: bool,
+}
+
+impl Default for GoalSettings {
+    fn default() -> Self {
+        Self {
+            week_start: "monday".into(),
+            default_count_mode: CountMode::Net,
+            count_external_edits: true,
+            count_drafts: false,
+            reminder: ReminderSettings::default(),
+            daily_streak_threshold: 1,
+            show_streaks: true,
+            celebrate: true,
+        }
+    }
+}
+
+impl GoalSettings {
+    fn week_start_valid(&self) -> Option<chrono::Weekday> {
+        const DAYS: [&str; 7] = [
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday",
+        ];
+        DAYS.contains(&self.week_start.as_str())
+            .then(|| self.week_start.parse().ok())
+            .flatten()
+    }
+
+    pub fn week_start(&self) -> chrono::Weekday {
+        self.week_start_valid().unwrap_or(chrono::Weekday::Mon)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -283,6 +362,7 @@ pub struct Settings {
     pub tree_state: std::collections::BTreeMap<String, TreeState>,
     pub view: ViewSettings,
     pub backup: BackupSettings,
+    pub goals: GoalSettings,
     /// Top-level keys this version doesn't know, kept so newer versions don't lose them.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
@@ -301,6 +381,7 @@ impl Default for Settings {
             tree_state: Default::default(),
             view: ViewSettings::default(),
             backup: BackupSettings::default(),
+            goals: GoalSettings::default(),
             extra: Map::new(),
         }
     }
@@ -491,6 +572,12 @@ fn invalid_keys(s: &Settings) -> Vec<String> {
                 .as_deref()
                 .is_none_or(|r| r.starts_with("age1")),
         ),
+        ("goals.week_start", s.goals.week_start_valid().is_some()),
+        ("goals.reminder.time", s.goals.reminder.at().is_some()),
+        (
+            "goals.daily_streak_threshold",
+            (1..=100_000).contains(&s.goals.daily_streak_threshold),
+        ),
     ];
     checks
         .iter()
@@ -517,6 +604,11 @@ fn reset_invalid(s: &mut Settings) -> Vec<String> {
             "layout.right_width" => s.layout.right_width = layout.right_width,
             "backup.daily_at" => s.backup.daily_at = BackupSettings::default().daily_at,
             "backup.recipient" => s.backup.recipient = None,
+            "goals.week_start" => s.goals.week_start = GoalSettings::default().week_start,
+            "goals.reminder.time" => s.goals.reminder.time = ReminderSettings::default().time,
+            "goals.daily_streak_threshold" => {
+                s.goals.daily_streak_threshold = GoalSettings::default().daily_streak_threshold
+            }
             _ => unreachable!("every checked key has a reset"),
         }
     }
@@ -711,10 +803,10 @@ mod tests {
     #[test]
     fn unknown_keys_survive_a_save() {
         let (_dir, path) = setup();
-        write(&path, r#"{ "goals": { "week_start": "sunday" } }"#);
+        write(&path, r#"{ "publishing": { "targets": [] } }"#);
         let (mut store, _) = SettingsStore::load_or_init(path.clone()).unwrap();
         store.update(json!({ "theme": { "palette": 2 } })).unwrap();
-        assert_eq!(on_disk(&path)["goals"], json!({ "week_start": "sunday" }));
+        assert_eq!(on_disk(&path)["publishing"], json!({ "targets": [] }));
     }
 
     #[test]
@@ -829,6 +921,66 @@ mod tests {
             .update(json!({ "backup": { "location": null } }))
             .unwrap();
         assert_eq!(s.backup.location, None);
+    }
+
+    #[test]
+    fn goal_settings_default_and_validate() {
+        let (_dir, path) = setup();
+        let (mut store, _) = SettingsStore::load_or_init(path.clone()).unwrap();
+        let g = &store.get().goals;
+        assert_eq!(g.week_start, "monday");
+        assert_eq!(g.default_count_mode, CountMode::Net);
+        assert!(g.count_external_edits && !g.count_drafts);
+        assert_eq!(
+            g.reminder,
+            ReminderSettings {
+                enabled: false,
+                time: "20:00".into()
+            }
+        );
+        assert_eq!(g.daily_streak_threshold, 1);
+        for patch in [
+            json!({ "goals": { "week_start": "funday" } }),
+            json!({ "goals": { "reminder": { "time": "8pm" } } }),
+            json!({ "goals": { "daily_streak_threshold": 0 } }),
+        ] {
+            assert_eq!(
+                store.update(patch.clone()).unwrap_err().code,
+                ErrorCode::SettingsInvalid,
+                "{patch}"
+            );
+        }
+        let s = store
+            .update(json!({ "goals": { "week_start": "sunday", "reminder": { "enabled": true } } }))
+            .unwrap();
+        assert_eq!(s.goals.week_start(), chrono::Weekday::Sun);
+        assert_eq!(s.goals.reminder.time, "20:00");
+        write(
+            &path,
+            r#"{ "goals": { "week_start": "x", "reminder": { "time": "99:99" } } }"#,
+        );
+        let (store, warnings) = SettingsStore::load_or_init(path).unwrap();
+        assert_eq!(store.get().goals, GoalSettings::default());
+        assert_eq!(
+            warnings,
+            vec![SettingsWarning::InvalidValues {
+                keys: vec!["goals.week_start".into(), "goals.reminder.time".into()]
+            }]
+        );
+    }
+
+    #[test]
+    fn streaks_and_goal_popup_default_on_and_can_be_turned_off() {
+        let (_dir, path) = setup();
+        write(&path, r#"{ "goals": { "week_start": "sunday" } }"#);
+        let (mut store, warnings) = SettingsStore::load_or_init(path).unwrap();
+        assert!(warnings.is_empty());
+        assert!(store.get().goals.show_streaks && store.get().goals.celebrate);
+        let s = store
+            .update(json!({ "goals": { "show_streaks": false, "celebrate": false } }))
+            .unwrap();
+        assert!(!s.goals.show_streaks && !s.goals.celebrate);
+        assert_eq!(s.goals.week_start, "sunday");
     }
 
     #[test]

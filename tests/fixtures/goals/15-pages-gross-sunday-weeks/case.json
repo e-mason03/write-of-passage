@@ -1,0 +1,21 @@
+{
+  "note": "Weeks from Sunday 22 Nov. Gross: 1000 + 550 = 1550 words; at 250 words a page that's 6.2 pages. 3.8 pages remain over Fri–Sat (2 days) = 1.9 a day.",
+  "today": "2026-11-27",
+  "rules": {
+    "week_start": "sunday"
+  },
+  "expect": {
+    "goals": {
+      "pg": {
+        "progress": 6.2,
+        "words": 1550,
+        "remaining": 3.8,
+        "per_day_needed": 1.9,
+        "period": {
+          "start": "2026-11-22",
+          "end": "2026-11-28"
+        }
+      }
+    }
+  }
+}

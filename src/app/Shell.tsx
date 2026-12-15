@@ -7,11 +7,19 @@ import {
 import { EditorPane } from "../editor/EditorPane";
 import { statusText } from "../editor/status";
 import { onEvent } from "../lib/events";
-import { ipc, type LibraryInfo, type UnsavedMirror } from "../lib/ipc";
+import {
+  ipc,
+  toAppError,
+  type LibraryInfo,
+  type UnsavedMirror,
+} from "../lib/ipc";
 import { createActions } from "../library/actions";
 import { defaultFolder, findNode, folderCount } from "../library/tree";
 import type { FolderCount } from "../lib/ipc";
 import { BackupBadge } from "../backup/BackupBadge";
+import { GoalReached } from "../goals/GoalReached";
+import { GoalsPanel } from "../goals/GoalsPanel";
+import { formatCount } from "../goals/model";
 import { HistoryPanel } from "../panels/history/HistoryPanel";
 import { ProjectsPanel } from "../panels/projects/ProjectsPanel";
 import { useSettings } from "../settings/context";
@@ -115,11 +123,30 @@ function ShellInner({
           "Raise fs.inotify.max_user_watches to watch them all.",
         ),
     );
+    // A huge paste counts, but can be taken back (Phase 4 §7).
+    const stopPaste = onEvent(
+      "goals://large-paste",
+      ({ project_id, added, date }) =>
+        ws
+          .getState()
+          .notify(
+            `That save added ${formatCount(added)} words to your goals.`,
+            undefined,
+            {
+              label: "Don't count this paste",
+              run: () =>
+                void ipc
+                  .goalsUncountPaste(added, project_id, date)
+                  .catch((e) => ws.getState().notify(toAppError(e).message)),
+            },
+          ),
+    );
     return () => {
       if (timer) clearTimeout(timer);
       window.removeEventListener("focus", onFocus);
       stopChanged();
       stopPolling();
+      stopPaste();
     };
   }, [ws]);
 
@@ -350,13 +377,7 @@ function ShellInner({
                   </button>
                 </span>
               </header>
-              {rightPanel === "history" ? (
-                <HistoryPanel />
-              ) : (
-                <p className="placeholder muted">
-                  Your writing goals will appear here.
-                </p>
-              )}
+              {rightPanel === "history" ? <HistoryPanel /> : <GoalsPanel />}
             </aside>
           </>
         )}
@@ -412,6 +433,14 @@ function ShellInner({
           {notice && (
             <span className="notice" role="status" title={notice.detail}>
               {notice.text}
+              {notice.action && (
+                <>
+                  {" "}
+                  <button className="link-button" onClick={notice.action.run}>
+                    {notice.action.label}
+                  </button>
+                </>
+              )}
             </span>
           )}
           <BackupBadge />
@@ -437,6 +466,7 @@ function ShellInner({
           {notice.text}
         </div>
       )}
+      <GoalReached />
       {quickOpen && <QuickOpen />}
       {shortcutsOpen && (
         <ShortcutsDialog

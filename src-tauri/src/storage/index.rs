@@ -12,10 +12,11 @@ fn migrations() -> Migrations<'static> {
     Migrations::new(vec![
         M::up(include_str!("../../migrations/001_initial.sql")),
         M::up(include_str!("../../migrations/002_history.sql")),
+        M::up(include_str!("../../migrations/003_goals.sql")),
     ])
 }
 
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -99,6 +100,11 @@ pub fn path(root: &Path) -> PathBuf {
     root.join(crate::library::MARKER_DIR).join(FILE_NAME)
 }
 
+/// A second connection to an open index, for goals (Phase 4).
+pub fn connect_existing(root: &Path) -> rusqlite::Result<Connection> {
+    connect(&path(root))
+}
+
 fn remove_files(db: &Path) {
     for suffix in ["", "-wal", "-shm"] {
         let mut p = db.as_os_str().to_owned();
@@ -158,6 +164,15 @@ impl Index {
             rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(1), Some(e.to_string()))
         })?;
         Ok((Index { conn }, fresh))
+    }
+
+    /// An in-memory database with the full schema.
+    pub fn memory_connection() -> Connection {
+        let mut conn = Connection::open_in_memory().expect("in-memory SQLite opens");
+        migrations()
+            .to_latest(&mut conn)
+            .expect("migrations apply to an empty database");
+        conn
     }
 
     #[cfg(test)]

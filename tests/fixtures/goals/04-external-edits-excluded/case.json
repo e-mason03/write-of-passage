@@ -1,0 +1,16 @@
+{
+  "note": "With count_external_edits off, only yesterday's 100 count. Today has nothing yet, which doesn't break the 1-day streak.",
+  "today": "2026-11-27",
+  "rules": {
+    "count_external_edits": false
+  },
+  "expect": {
+    "writing_streak": 1,
+    "written_today": 0,
+    "goals": {
+      "w": {
+        "progress": 100
+      }
+    }
+  }
+}

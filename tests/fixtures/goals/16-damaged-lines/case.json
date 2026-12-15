@@ -1,0 +1,11 @@
+{
+  "note": "A torn line and a line from a newer app are skipped; the rest is read.",
+  "today": "2026-11-27",
+  "expect": {
+    "goals": {
+      "w": {
+        "progress": 42
+      }
+    }
+  }
+}

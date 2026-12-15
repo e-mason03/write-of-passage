@@ -26,6 +26,10 @@ pub enum ErrorCode {
     /// The secrets file needs its passphrase first.
     SecretsLocked,
     SecretsUnavailable,
+    /// Another running copy of the app has this library open.
+    LibraryInUse,
+    /// A goal or goal entry with values that can't be used.
+    GoalInvalid,
     Io,
     Internal,
 }

@@ -1,0 +1,27 @@
+{
+  "note": "Sunday 23:30 in Chicago is Monday in Berlin, but the words stay on Sunday 22 Nov: last week. Thursday 22:30 in Chicago stays on Thursday, so nothing is written 'today' (Friday) though it's already Friday in Berlin.",
+  "today": "2026-11-27",
+  "expect": {
+    "written_today": 0,
+    "writing_streak": 1,
+    "goals": {
+      "w": {
+        "progress": 100,
+        "history": [
+          {},
+          {},
+          {},
+          {},
+          {},
+          {},
+          {
+            "progress": 700
+          },
+          {
+            "progress": 100
+          }
+        ]
+      }
+    }
+  }
+}

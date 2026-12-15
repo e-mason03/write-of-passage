@@ -2,6 +2,8 @@ pub mod backup;
 pub mod backup_commands;
 pub mod commands;
 pub mod error;
+pub mod goals;
+pub mod goals_commands;
 pub mod headless;
 pub mod library;
 pub mod logging;
@@ -40,6 +42,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(tauri_plugin_notification::init())
         .manage(AppState::new(store, warnings))
         .setup(|app| {
             backup_commands::init_secrets(app.handle());
@@ -100,8 +103,25 @@ pub fn run() {
             backup_commands::backup_encryption_disable,
             backup_commands::secrets_status,
             backup_commands::secrets_unlock,
+            goals_commands::goals_status,
+            goals_commands::goal_save,
+            goals_commands::goal_preview,
+            goals_commands::goal_archive,
+            goals_commands::goal_delete,
+            goals_commands::goals_adjust_words,
+            goals_commands::goals_uncount_paste,
+            goals_commands::goals_record_publication,
+            goals_commands::goals_entries,
+            goals_commands::goals_revoke,
             commands::log_frontend,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Write of Passage");
+        .build(tauri::generate_context!())
+        .expect("error while building Write of Passage")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                // The last minute of writing is still batched (Phase 4 §2.3).
+                use tauri::Manager;
+                let _ = goals_commands::stop(&app.state::<AppState>());
+            }
+        });
 }

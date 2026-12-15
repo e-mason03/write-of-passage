@@ -1,0 +1,64 @@
+{
+  "note": "Friday 27 Nov 2026, weeks from Monday 23 Nov. Net words: week all (300−50)+200=450, A 250; month adds 10 Nov (1000−100): all 1350, A 1150; year adds 5 Mar (500−500=0). Pages = words ÷ 250. 2025 doesn't count.",
+  "today": "2026-11-27",
+  "expect": {
+    "goals": {
+      "words-week-all": {
+        "progress": 450,
+        "words": null
+      },
+      "words-week-a": {
+        "progress": 250
+      },
+      "words-month-all": {
+        "progress": 1350
+      },
+      "words-month-a": {
+        "progress": 1150
+      },
+      "words-year-all": {
+        "progress": 1350
+      },
+      "words-year-a": {
+        "progress": 1150
+      },
+      "pages-week-all": {
+        "progress": 1.8,
+        "words": 450
+      },
+      "pages-week-a": {
+        "progress": 1.0
+      },
+      "pages-month-all": {
+        "progress": 5.4
+      },
+      "pages-month-a": {
+        "progress": 4.6
+      },
+      "pages-year-all": {
+        "progress": 5.4
+      },
+      "pages-year-a": {
+        "progress": 4.6
+      },
+      "publications-week-all": {
+        "progress": 1
+      },
+      "publications-week-a": {
+        "progress": 1
+      },
+      "publications-month-all": {
+        "progress": 2
+      },
+      "publications-month-a": {
+        "progress": 2
+      },
+      "publications-year-all": {
+        "progress": 3
+      },
+      "publications-year-a": {
+        "progress": 2
+      }
+    }
+  }
+}

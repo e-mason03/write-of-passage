@@ -52,6 +52,9 @@ zip = { version = "9", default-features = false, features = ["deflate"] }
 age = "0.12"
 keyring-core = "1"
 zbus-secret-service-keyring-store = { version = "1", features = ["rt-tokio-crypto-rust"] }
+similar = "3.2.1"
+iana-time-zone = "0.1.65"
+tauri-plugin-notification = "2"
 
 [profile.release]
 codegen-units = 1

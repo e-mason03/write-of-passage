@@ -1,0 +1,2 @@
+{"v":1,"id":"00000000-0000-4000-8000-000000000049","type":"goal_set","ts":"2026-11-23T00:00:00Z","goal":{"id":"g","metric":"words","period":"week","target":1000,"scope":{"kind":"all"},"count_mode":"net","target_changes":[],"created":"2026-11-23T00:00:00Z","archived":null}}
+{"v":1,"id":"00000000-0000-4000-8000-000000000050","type":"words","ts":"2026-11-24T12:00:00Z","date":"2026-11-24","tz":"UTC","doc":"d1","project":"aaaaaaaa-0000-4000-8000-00000000000a","added":100,"removed":400,"source":"editor"}

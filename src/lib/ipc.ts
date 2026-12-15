@@ -22,6 +22,8 @@ export type ErrorCode =
   | "backup-needs-key"
   | "secrets-locked"
   | "secrets-unavailable"
+  | "library-in-use"
+  | "goal-invalid"
   | "io"
   | "internal";
 
@@ -86,6 +88,31 @@ export interface BackupSettings {
   nagged: boolean;
 }
 
+export type Weekday =
+  | "monday"
+  | "tuesday"
+  | "wednesday"
+  | "thursday"
+  | "friday"
+  | "saturday"
+  | "sunday";
+
+export type CountMode = "net" | "gross";
+
+/** Goals (Phase 4 §3). */
+export interface GoalSettings {
+  week_start: Weekday;
+  default_count_mode: CountMode;
+  count_external_edits: boolean;
+  count_drafts: boolean;
+  /** `time` is local, HH:MM. */
+  reminder: { enabled: boolean; time: string };
+  daily_streak_threshold: number;
+  show_streaks: boolean;
+  /** Pop up a message when a goal is reached. */
+  celebrate: boolean;
+}
+
 export interface Settings {
   schema_version: number;
   device_id: string;
@@ -103,6 +130,7 @@ export interface Settings {
   tree_state: Record<string, TreeState>;
   view: { show_word_counts: boolean; folder_count: FolderCount };
   backup: BackupSettings;
+  goals: GoalSettings;
 }
 
 export type DeepPartial<T> = {
@@ -339,6 +367,88 @@ export interface SecretsStatus {
 /** A `doc-conflict` error carries the version on disk as its detail. */
 export type DocConflictDetail = DocLoad;
 
+export type GoalMetric = "words" | "pages" | "publications";
+export type GoalPeriod = "week" | "month" | "year";
+export type GoalScope =
+  { kind: "all" } | { kind: "project"; project_id: string };
+
+/** A goal's definition (Phase 4 §3). Mirrors goals/event.rs. */
+export interface Goal {
+  id: string;
+  metric: GoalMetric;
+  period: GoalPeriod;
+  /** The first target; later ones are in `target_changes`. */
+  target: number;
+  scope: GoalScope;
+  count_mode: CountMode;
+  target_changes: { from_date: string; target: number }[];
+  created: string;
+  archived: string | null;
+}
+
+export type Pace = "ahead" | "on_track" | "behind";
+
+/** Dates are local, YYYY-MM-DD; both ends are included. */
+export interface DateRange {
+  start: string;
+  end: string;
+}
+
+export interface GoalPoint extends DateRange {
+  progress: number;
+  target: number;
+}
+
+/** One goal's evaluation (Phase 4 §4.3). Mirrors goals/eval.rs. */
+export interface GoalStatus {
+  goal: Goal;
+  period: DateRange;
+  progress: number;
+  /** For page goals, the words behind `progress`. */
+  words: number | null;
+  /** The target in force this period. */
+  target: number;
+  remaining: number;
+  expected_now: number;
+  pace: Pace;
+  per_day_needed: number | null;
+  streak: number;
+  met: boolean;
+  /** The last 8 periods, oldest first; the current one last. */
+  history: GoalPoint[];
+}
+
+export interface GoalsStatus {
+  today: string;
+  writing_streak: number;
+  written_today: number;
+  goals: GoalStatus[];
+}
+
+/** A goal from the editor; no id for a new one. */
+export interface GoalInput {
+  id: string | null;
+  metric: GoalMetric;
+  period: GoalPeriod;
+  target: number;
+  scope: GoalScope;
+  count_mode: CountMode | null;
+}
+
+/** A manual entry (Phase 4 §5). */
+export interface GoalEntry {
+  id: string;
+  /** `paste`: a paste taken back with "Don't count this paste". */
+  kind: "words" | "paste" | "publication";
+  ts: string;
+  date: string;
+  project_id: string;
+  delta: number | null;
+  title: string | null;
+  url: string | null;
+  note: string;
+}
+
 /** Events from the backend (Phase 1 spec §9) and their payloads. */
 export interface LibraryEvents {
   "library://changed": { node_ids: string[] };
@@ -348,6 +458,13 @@ export interface LibraryEvents {
   "library://watch-polling": Record<string, never>;
   /** A backup run finished (Phase 3). */
   "backup://status": { outcome: BackupOutcome };
+  /** Goal events were applied, or writing was recorded (Phase 4 §4.4). */
+  "goals://changed": Record<string, never>;
+  /** One save added more than 5,000 words (Phase 4 §7). */
+  /** `date` is the day the paste counted on. */
+  "goals://large-paste": { project_id: string; added: number; date: string };
+  /** The end-of-day reminder fired (Phase 4 §6). */
+  "goals://reminder": { text: string };
 }
 
 export const UNSORTED_ID = "00000000-0000-0000-0000-000000000000";
@@ -457,6 +574,29 @@ export function createIpc(call: Invoke) {
       send<TreeNode>("history_restore_as_new", { docId, takenAt }),
     docPlainText: (meta: Meta, ast: DocBody) =>
       send<string>("doc_plain_text", { meta, ast }),
+    /** `today` is the local date, YYYY-MM-DD. */
+    goalsStatus: (today: string) =>
+      send<GoalsStatus>("goals_status", { today }),
+    goalSave: (goal: GoalInput) => send<Goal>("goal_save", { goal }),
+    goalPreview: (goal: GoalInput, today: string) =>
+      send<number>("goal_preview", { goal, today }),
+    goalArchive: (id: string, archived: boolean) =>
+      send<Goal>("goal_archive", { id, archived }),
+    goalDelete: (id: string) => send<void>("goal_delete", { id }),
+    goalsAdjustWords: (delta: number, projectId: string, note: string) =>
+      send<void>("goals_adjust_words", { delta, projectId, note }),
+    /** "Don't count this paste": off gross goals and the streak too. */
+    goalsUncountPaste: (added: number, projectId: string, date: string) =>
+      send<void>("goals_uncount_paste", { added, projectId, date }),
+    goalsRecordPublication: (p: {
+      title: string;
+      url: string | null;
+      projectId: string;
+      date: string;
+      note: string;
+    }) => send<void>("goals_record_publication", p),
+    goalsEntries: () => send<GoalEntry[]>("goals_entries"),
+    goalsRevoke: (id: string) => send<void>("goals_revoke", { id }),
     backupStatus: () => send<BackupStatus | null>("backup_status"),
     backupCheckLocation: (path: string) =>
       send<LocationCheck>("backup_check_location", { path }),

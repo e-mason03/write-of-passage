@@ -1,0 +1,16 @@
+{
+  "note": "With count_drafts on, the draft counts too: 2, which meets the target.",
+  "today": "2026-11-27",
+  "rules": {
+    "count_drafts": true
+  },
+  "expect": {
+    "goals": {
+      "p": {
+        "progress": 2,
+        "met": true,
+        "streak": 1
+      }
+    }
+  }
+}

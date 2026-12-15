@@ -568,6 +568,7 @@ mod tests {
 
     #[test]
     fn a_library_deleted_with_rm_rf_comes_back_from_a_snapshot() {
+        let _serial = quiet_failpoints();
         let lib = snapshot::tests::library();
         let dest = tempfile::tempdir().unwrap();
         let plan = Plan {
@@ -671,8 +672,15 @@ mod tests {
         assert!(!names.iter().any(|n| n.starts_with(".wop-re")), "{names:?}");
     }
 
+    /// Failpoints are global: tests whose restores pass the move-in failpoint
+    /// hold the scenario lock, so a test that turns it on can't catch them.
+    fn quiet_failpoints() -> fail::FailScenario<'static> {
+        fail::FailScenario::setup()
+    }
+
     #[test]
     fn restoring_into_a_folder_needs_it_empty_apart_from_wop() {
+        let _serial = quiet_failpoints();
         let lib = snapshot::tests::library();
         let dest = tempfile::tempdir().unwrap();
         let opened = open(&snapshot_of(lib.path(), dest.path()), None, dest.path()).unwrap();

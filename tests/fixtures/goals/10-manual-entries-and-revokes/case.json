@@ -1,0 +1,14 @@
+{
+  "note": "+300 kept, −100 revoked: 300. Two publications, one revoked (its revoke comes first in device-b's log): 1.",
+  "today": "2026-11-27",
+  "expect": {
+    "goals": {
+      "w": {
+        "progress": 300
+      },
+      "p": {
+        "progress": 1
+      }
+    }
+  }
+}

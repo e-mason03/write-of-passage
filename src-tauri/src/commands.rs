@@ -32,6 +32,9 @@ pub struct AppState {
     /// The snapshot the restore screen has open.
     pub opened_backup: Mutex<Option<(PathBuf, Arc<Opened>)>>,
     pub secrets: Mutex<Option<Arc<Secrets>>>,
+    pub goals: Mutex<Option<Arc<crate::goals::service::Goals>>>,
+    /// The open library's `.wop/app.lock`, held while it's open (Phase 4 §7).
+    pub app_lock: Mutex<Option<(PathBuf, std::fs::File)>>,
 }
 
 impl AppState {
@@ -46,6 +49,8 @@ impl AppState {
             backup_running: Arc::new(AtomicBool::new(false)),
             opened_backup: Mutex::new(None),
             secrets: Mutex::new(None),
+            goals: Mutex::new(None),
+            app_lock: Mutex::new(None),
         }
     }
 }
@@ -68,6 +73,8 @@ pub fn lock<T>(m: &Mutex<T>) -> AppResult<std::sync::MutexGuard<'_, T>> {
 /// window shows before the scan finishes (spec §7.5).
 pub fn start_library(app: &AppHandle, state: &AppState, root: &Path) -> AppResult<()> {
     let info = library::open(root)?;
+    take_app_lock(state, root)?;
+    crate::goals_commands::stop(state)?;
     let device_id = lock(&state.settings)?.get().device_id.to_string();
     let emitter = app.clone();
     let lib = Library::open(
@@ -85,6 +92,13 @@ pub fn start_library(app: &AppHandle, state: &AppState, root: &Path) -> AppResul
         Err(e) => tracing::warn!(error = %e, "file watcher unavailable"),
     }
     *lock(&state.library)? = Some(lib.clone());
+    let goals = match crate::goals_commands::start(app, state, root, &lib) {
+        Ok(g) => Some(g),
+        Err(e) => {
+            tracing::warn!(error = %e, "goals unavailable");
+            None
+        }
+    };
     *lock(&state.scheduler)? = None;
     if let Err(e) =
         crate::backup_commands::start_scheduler(app, state, root, &info.library_id.to_string())
@@ -105,6 +119,11 @@ pub fn start_library(app: &AppHandle, state: &AppState, root: &Path) -> AppResul
         if let Err(e) = result {
             tracing::error!(error = %e, "library scan failed");
         }
+        if let Some(g) = goals
+            && let Err(e) = g.catch_up()
+        {
+            tracing::error!(error = %e, "reading the goal logs failed");
+        }
         drop(lib);
         purge_daily(weak);
     });
@@ -116,8 +135,27 @@ pub fn start_library(app: &AppHandle, state: &AppState, root: &Path) -> AppResul
 pub fn stop_library(state: &AppState) -> AppResult<()> {
     *lock(&state.scheduler)? = None;
     *lock(&state.watcher)? = None;
+    crate::goals_commands::stop(state)?;
     *lock(&state.library)? = None;
     *lock(&state.library_info)? = None;
+    *lock(&state.app_lock)? = None;
+    Ok(())
+}
+
+/// Locks the library against a second running copy. Reopening the library
+/// already open keeps its lock; a different one takes over from the old.
+fn take_app_lock(state: &AppState, root: &Path) -> AppResult<()> {
+    let same = |a: &Path| {
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        canon(a) == canon(root)
+    };
+    let mut held = lock(&state.app_lock)?;
+    if held.as_ref().is_some_and(|(p, _)| same(p)) {
+        return Ok(());
+    }
+    // A copy that's just closing may still hold it for a moment.
+    let file = library::lock(root, std::time::Duration::from_secs(3))?;
+    *held = Some((root.to_path_buf(), file));
     Ok(())
 }
 
@@ -178,7 +216,9 @@ pub fn settings_get(state: State<AppState>) -> AppResult<Settings> {
 
 #[tauri::command]
 pub fn settings_update(state: State<AppState>, patch: Value) -> AppResult<Settings> {
-    lock(&state.settings)?.update(patch)
+    let settings = lock(&state.settings)?.update(patch)?;
+    crate::goals_commands::settings_changed(&state, &settings);
+    Ok(settings)
 }
 
 #[tauri::command]
@@ -193,8 +233,9 @@ pub fn library_open(
     path: PathBuf,
 ) -> AppResult<LibraryInfo> {
     let info = library::open(&path)?;
-    remember(&state, &info)?;
+    // Only once it's open: a library open in another window is refused here.
     start_library(&app, &state, &path)?;
+    remember(&state, &info)?;
     Ok(info)
 }
 
@@ -205,8 +246,9 @@ pub fn library_create(
     path: PathBuf,
 ) -> AppResult<LibraryInfo> {
     let info = library::create(&path)?;
-    remember(&state, &info)?;
+    // Only once it's open: a library open in another window is refused here.
     start_library(&app, &state, &path)?;
+    remember(&state, &info)?;
     Ok(info)
 }
 
@@ -394,7 +436,7 @@ pub fn doc_plain_text(meta: Meta, ast: DocBody) -> String {
 /// End-to-end tests set this to a file that records what would have been opened.
 const OPENER_LOG: &str = "WOP_E2E_OPENER_LOG";
 
-fn log_open(what: &str) -> bool {
+pub(crate) fn log_open(what: &str) -> bool {
     let Some(path) = std::env::var_os(OPENER_LOG).filter(|p| !p.is_empty()) else {
         return false;
     };
@@ -476,7 +518,12 @@ pub async fn index_rebuild(app: AppHandle) -> AppResult<Rebuilt> {
     // Off the main thread: a rebuild can take a few seconds.
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        library(&state)?.rebuild()
+        let rebuilt = library(&state)?.rebuild()?;
+        let goals = lock(&state.goals)?.clone();
+        if let Some(g) = goals {
+            g.rebuild()?;
+        }
+        Ok(rebuilt)
     })
     .await
     .map_err(|_| AppError::new(ErrorCode::Internal, "The rebuild stopped unexpectedly."))?

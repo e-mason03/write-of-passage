@@ -1,0 +1,57 @@
+{
+  "note": "Weeks from Monday. Created in the week of 26 Oct (no writing). 2–8 Nov: 900 < 1000, missed. 9–15: 1200 and 16–22: 1500 met the old target, so the streak is 2. This week's target is 2000 and 1500 isn't enough yet.",
+  "today": "2026-11-27",
+  "expect": {
+    "goals": {
+      "g": {
+        "progress": 1500,
+        "target": 2000,
+        "met": false,
+        "streak": 2,
+        "history": [
+          {
+            "start": "2026-10-05",
+            "progress": 0,
+            "target": 1000
+          },
+          {
+            "start": "2026-10-12",
+            "progress": 0,
+            "target": 1000
+          },
+          {
+            "start": "2026-10-19",
+            "progress": 0,
+            "target": 1000
+          },
+          {
+            "start": "2026-10-26",
+            "progress": 0,
+            "target": 1000
+          },
+          {
+            "start": "2026-11-02",
+            "progress": 900,
+            "target": 1000
+          },
+          {
+            "start": "2026-11-09",
+            "progress": 1200,
+            "target": 1000
+          },
+          {
+            "start": "2026-11-16",
+            "progress": 1500,
+            "target": 1000
+          },
+          {
+            "start": "2026-11-23",
+            "end": "2026-11-29",
+            "progress": 1500,
+            "target": 2000
+          }
+        ]
+      }
+    }
+  }
+}

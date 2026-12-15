@@ -37,4 +37,14 @@ export const testSettings: Settings = {
     systemd_timer: false,
     nagged: false,
   },
+  goals: {
+    week_start: "monday",
+    default_count_mode: "net",
+    count_external_edits: true,
+    count_drafts: false,
+    reminder: { enabled: false, time: "20:00" },
+    daily_streak_threshold: 1,
+    show_streaks: true,
+    celebrate: true,
+  },
 };

@@ -124,6 +124,21 @@ describe("createIpc", () => {
     ]);
   });
 
+  it("sends an uncounted paste with its project and date", async () => {
+    const calls: [string, unknown][] = [];
+    const ipc = createIpc(async (cmd, args) => {
+      calls.push([cmd, args]);
+      return null as never;
+    });
+    await ipc.goalsUncountPaste(6000, "p", "2026-12-14");
+    expect(calls).toEqual([
+      [
+        "goals_uncount_paste",
+        { added: 6000, projectId: "p", date: "2026-12-14" },
+      ],
+    ]);
+  });
+
   it("rejects with an AppError", async () => {
     const ipc = createIpc(async () => {
       throw { code: "library-format-too-new", message: "Too new" };
