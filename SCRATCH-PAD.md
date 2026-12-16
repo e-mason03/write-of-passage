@@ -79,6 +79,10 @@ A running log of important project discoveries, improvements, and ideas.
   - Splitting a quote paragraph picked `attribution` as the next block, because the content expression allows it there. Enter in a quote splits into a paragraph explicitly.
   - Deleting the last footnote left an empty, id-less footnote, because ProseMirror refills a list that can't be empty. The whole list goes instead.
 
+- **Found by the weekly property run (2026-12-15), and fixed in the serializer:**
+  - A footnote definition kept as raw text was only noticed when `[^` started the block. Indented (`   [^1]: >`) or on a later line, its label wasn't avoided, so a real footnote got the same number and the two collided on the next read. Every line of raw text is now checked, after up to three spaces.
+  - `absorbs` compared only the first block read back. Raw text that reads alone as a footnote definition has no blocks, so any following block looked absorbed, and `<!-- -->` was added again on every pass. It now compares all the blocks, which also catches text pulled into a footnote definition.
+
 ## Performance & Efficiency
 
 <!-- Document performance improvements and optimization opportunities. -->
@@ -218,9 +222,7 @@ None of these block Phase 0. Each one needs checking against current documentati
 
 **Phase 1**
 - The weekly jobs first ran on 2026-12-14; the fuzz job found the U+FEFF bug. A run by hand on 2026-12-15 found the NUL bug (fuzz) and the footnote case below (properties). `cargo fuzz` isn't installed locally, so crashes are reproduced with tests instead.
-- Still unstable, found 2026-12-15 and not fixed:
-  - `"[^1]: a[^1]\\\n   [^1]: >\n[^1]"` (found by the 1,000,000-case property run): the serializer adds a `<!-- -->` separator on one pass and not the next.
-  - More inputs with U+000B: with it in the property tests' alphabet, `"a\u{b}\\\n\u{b}"` still serializes two ways, so it was left out of the alphabet. Rust's `trim()` and `is_whitespace()` still decide in other places. The fuzzer can still find these.
+- Still unstable, found 2026-12-15 and not fixed: more inputs with U+000B: with it in the property tests' alphabet, `"a\u{b}\\\n\u{b}"` still serializes two ways, so it was left out of the alphabet. Rust's `trim()` and `is_whitespace()` still decide in other places. The fuzzer can still find these.
 
 **Phase 2**
 - The manual checklist (`docs/qa/phase-2.md`) passes except its X11 steps, which need a VM and are deferred to the end of the project.

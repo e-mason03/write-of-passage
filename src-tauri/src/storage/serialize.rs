@@ -83,9 +83,10 @@ const SEPARATOR: &str = "<!-- -->";
 
 /// True if `prev` reads back differently once `next` follows it.
 fn absorbs(prev: &str, next: &str) -> bool {
-    let alone = parse_body(prev).0;
-    let joined = parse_body(&format!("{prev}\n\n{next}")).0;
-    joined.first() != alone.first()
+    // Compare all blocks: `prev` alone may be only a footnote definition, with none.
+    let mut apart = parse_body(prev).0;
+    apart.extend(parse_body(next).0);
+    parse_body(&format!("{prev}\n\n{next}")).0 != apart
 }
 
 /// Adds the closing fence to an unclosed fenced code block; other text is unchanged.
@@ -478,15 +479,19 @@ fn block_refs(block: &Block, out: &mut Vec<String>) {
 }
 
 /// Labels used by footnote definitions kept as raw text, which numbering must avoid.
+/// Any line can start one, after up to three spaces; taking a label too many only skips a number.
 fn raw_labels(doc: &Document) -> HashSet<String> {
     doc.blocks
         .iter()
         .filter_map(|b| match b {
-            Block::Raw { text } => {
-                let rest = text.strip_prefix("[^")?;
-                Some(rest[..rest.find("]:")?].to_lowercase())
-            }
+            Block::Raw { text } => Some(text.lines()),
             _ => None,
+        })
+        .flatten()
+        .filter_map(|line| {
+            let indent = line.len() - line.trim_start_matches(' ').len();
+            let rest = line[indent.min(3)..].strip_prefix("[^")?;
+            Some(rest[..rest.find("]:")?].to_lowercase())
         })
         .collect()
 }
