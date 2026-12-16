@@ -351,3 +351,21 @@ fn a_nul_byte_stays_stable() {
         assert_eq!(serialize(&parse(&once)), once, "{src:?}");
     }
 }
+
+/// Found by the weekly property run: a separator came and went.
+#[test]
+fn a_raw_footnote_definition_before_a_reference_stays_stable() {
+    let src = "[^1]: a[^1]\\\n   [^1]: >\n[^1]";
+    let once = serialize(&parse(src));
+    assert_eq!(parse(&once).footnotes.len(), 1, "{once:?}");
+    assert_eq!(serialize(&parse(&once)), once, "{src:?}");
+}
+
+/// Found alongside it: a separator was added again on every pass.
+#[test]
+fn a_raw_duplicate_definition_gets_one_separator() {
+    let src = "[^1]: #\n[^1]: a[^1]\n\na";
+    let once = serialize(&parse(src));
+    assert_eq!(once.matches("<!-- -->").count(), 1, "{once:?}");
+    assert_eq!(serialize(&parse(&once)), once, "{src:?}");
+}
