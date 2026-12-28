@@ -242,7 +242,7 @@ pub fn evaluate(g: &Goal, rules: &Rules, today: NaiveDate, data: &Data) -> GoalS
     };
     let remaining = (target - progress).max(0.0);
     let left = (current.end - today).num_days() + 1;
-    let per_day_needed = (g.metric != Metric::Publications).then(|| remaining / left as f64);
+    let per_day_needed = (g.metric != Metric::Publications).then_some(remaining / left as f64);
 
     let mut streak = 0u32;
     let mut r = periods::previous(current, g.period, ws);
