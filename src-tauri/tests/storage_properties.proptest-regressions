@@ -18,3 +18,4 @@ cc 56eff7f9abac2befdfa1cfdc4a6024183bb31115e34ebbc2e1fda059d88436fe # shrinks to
 cc d1db4e964b6d7d84dccecdef85e7f2ef6432e9334f9f7e21116cbda81e65909c # shrinks to src = "\n---\n---\n"
 cc d0458e332d65004814f02292a31f01d96caf7d7b7772ba783867fb8dd8255fe0 # shrinks to src = " - a\n\n  \\\n---\n"
 cc b6973410b3b06208daea6b8f2a6f6b52905a62b993a0aa678f7a10eeeff29d11 # shrinks to src = " \u{feff}"
+cc 545a747e737583a10fee4c3f1e6d36698a96d34ba061b40d7dec738d0a4bb19d # shrinks to src = "[^1]: #\n[^1]: a[^1]\n\na"
